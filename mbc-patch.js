@@ -59,7 +59,10 @@
         const originalReadRam = GameboyJS.MBC.MBC3.prototype.readRam;
         GameboyJS.MBC.MBC3.prototype.readRam = function(addr) {
             if (addr >= 0xA000 && addr <= 0xBFFF) {
-                const ramBankNumber = this.extRam.ramBank;
+                // Fix: Check if extRam exists before accessing its properties
+                const ramBankNumber = (this.extRam && typeof this.extRam.ramBank !== 'undefined') 
+                    ? this.extRam.ramBank 
+                    : 0;
                 
                 // Check if trying to access RTC registers (0x08-0x0C)
                 if (ramBankNumber >= 0x08 && ramBankNumber <= 0x0C) {
