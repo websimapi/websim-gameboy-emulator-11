@@ -1,3 +1,4 @@
+<!doctype html>
 <html>
 <head>
     <meta charset="utf8"/>
@@ -137,16 +138,16 @@
 <div class="canvas-container"><canvas id="canvas">Your browser does not seem to support canvas.</canvas></div>
 
 <p class="commands">
-    <button onclick="g.pause(true);">Pause</button>
-    <button onclick="g.pause(false);">Run</button>
+    <button id="pause-button">Pause</button>
+    <button id="run-button">Run</button>
 </p>
 <p class="commands">
-    <label><input id="sound-enable" type="checkbox" checked onchange="g.setSoundEnabled(this.checked);"/> Enable sound (experimental)</label>
+    <label><input id="sound-enable" type="checkbox" checked/> Enable sound (experimental)</label>
 </p>
 <p class="commands">
     <label>
         Screen zoom
-        <select id="screen-zoom" onchange="g.setScreenZoom(this.value);">
+        <select id="screen-zoom">
             <option value="1">1</option>
             <option value="2" selected>2</option>
             <option value="3">3</option>
@@ -248,6 +249,25 @@ function setupGameboy() {
         ]
     };
     g = new GameboyJS.Gameboy(document.getElementById('canvas'), opts);
+    
+    // Set up event listeners programmatically after g is initialized
+    document.getElementById('sound-enable').addEventListener('change', function() {
+        g.setSoundEnabled(this.checked);
+    });
+    
+    document.getElementById('screen-zoom').addEventListener('change', function() {
+        g.setScreenZoom(this.value);
+    });
+    
+    document.getElementById('pause-button').addEventListener('click', function() {
+        g.pause(true);
+    });
+    
+    document.getElementById('run-button').addEventListener('click', function() {
+        g.pause(false);
+    });
+    
+    // Set initial values
     g.setSoundEnabled(document.getElementById('sound-enable').checked);
     g.setScreenZoom(document.getElementById('screen-zoom').value);
     
