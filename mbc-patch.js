@@ -1,7 +1,8 @@
 /**
  * MBC-Patch.js
  * 
- * This patch fixes the MBC3 clock issue by more directly intercepting the relevant code paths
+ * This patch fixes the MBC3 clock issue by directly intercepting
+ * relevant code paths in the manageWrite method
  */
 
 (function() {
@@ -30,29 +31,30 @@
                 console.log("Exception handler patched successfully");
             }
             
-            // 2. Direct MBC3 patch
+            // 2. Direct patch to MBC3.prototype.manageWrite method
             if (GameboyJS && GameboyJS.MBC) {
-                // Find the MBC3 prototype directly through the constructor in getMbcInstance function
+                // Store the original getMbcInstance method
                 const originalGetMbcInstance = GameboyJS.MBC.getMbcInstance;
                 
+                // Override the getMbcInstance method to patch the MBC3 instance when created
                 GameboyJS.MBC.getMbcInstance = function(memory, type) {
-                    // Call the original function to get the instance
+                    // Call the original method to get the MBC instance
                     const instance = originalGetMbcInstance.call(this, memory, type);
                     
-                    // Only patch MBC3 types (0x0F-0x13)
+                    // Check if this is an MBC3 type (0x0F-0x13)
                     if (type >= 0x0F && type <= 0x13) {
-                        // Save the original manageWrite method
+                        // Get the original manageWrite method
                         const originalManageWrite = instance.manageWrite;
                         
                         // Replace with our patched version
                         instance.manageWrite = function(addr, value) {
                             // Check if this is a clock register operation
                             if ((addr & 0xF000) === 0x6000 || (addr & 0xF000) === 0x7000) {
-                                // Simply ignore the clock register operations
+                                // Silently ignore clock operations
                                 return;
                             }
                             
-                            // For all other operations, call the original method
+                            // Call the original method for all other operations
                             return originalManageWrite.call(this, addr, value);
                         };
                         

@@ -208,6 +208,63 @@
         .ai-controls button:hover {
             background-color: #666;
         }
+        
+        /* AI Speed control */
+        .ai-speed-control {
+            margin: 15px 0;
+            padding: 10px;
+            background-color: #2a2a2a;
+            border-radius: 4px;
+        }
+        .ai-speed-control h4 {
+            margin-top: 0;
+            margin-bottom: 10px;
+            color: #4285f4;
+        }
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        #ai-speed-slider {
+            flex-grow: 1;
+            height: 8px;
+            -webkit-appearance: none;
+            appearance: none;
+            background: #555;
+            outline: none;
+            border-radius: 4px;
+        }
+        #ai-speed-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #4285f4;
+            cursor: pointer;
+        }
+        #ai-speed-slider::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #4285f4;
+            cursor: pointer;
+            border: none;
+        }
+        #ai-speed-value {
+            min-width: 60px;
+            font-size: 14px;
+            text-align: center;
+            color: #ddd;
+        }
+        .slider-labels {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 5px;
+            font-size: 12px;
+            color: #888;
+        }
     </style>
 </head>
 <body>
@@ -255,6 +312,21 @@
         <label for="ai-instructions">Instructions for the AI:</label>
         <textarea id="ai-instructions" placeholder="Try to complete the first level. Collect all items and defeat enemies.">Explore the game world, understand its mechanics, and try to make progress toward completing the game goals.</textarea>
     </div>
+    
+    <div class="ai-speed-control">
+        <h4>AI Processing Speed</h4>
+        <div class="slider-container">
+            <span>Fast</span>
+            <input type="range" id="ai-speed-slider" min="300" max="15000" value="7000" step="100">
+            <span>Slow</span>
+            <div id="ai-speed-value">7.0s</div>
+        </div>
+        <div class="slider-labels">
+            <span>0.3s</span>
+            <span>15s</span>
+        </div>
+    </div>
+    
     <button id="ai-toggle" class="ai-toggle">Enable AI Player</button>
     <span id="ai-status" class="ai-status">Inactive</span>
     
@@ -423,6 +495,38 @@ function setupAIPlayer() {
         aiPlayer.setInstructions(this.value);
     });
     
+    // Set up AI speed slider
+    const speedSlider = document.getElementById('ai-speed-slider');
+    const speedValue = document.getElementById('ai-speed-value');
+    
+    // Format the speed display
+    function formatSpeed(ms) {
+        if (ms < 1000) {
+            return (ms / 1000).toFixed(1) + 's';
+        } else {
+            return (ms / 1000).toFixed(1) + 's';
+        }
+    }
+    
+    // Set initial display value
+    speedValue.textContent = formatSpeed(parseInt(speedSlider.value));
+    
+    // Update AI capture interval when slider changes
+    speedSlider.addEventListener('input', function() {
+        const value = parseInt(this.value);
+        speedValue.textContent = formatSpeed(value);
+        
+        // Only update the AI player's interval if it exists and is active
+        if (aiPlayer) {
+            aiPlayer.captureInterval = value;
+            // If the AI is currently active, restart capturing with the new interval
+            if (aiPlayer.isActive) {
+                aiPlayer.stopCapturing();
+                aiPlayer.startCapturing();
+            }
+        }
+    });
+    
     // Toggle AI log visibility
     document.getElementById('ai-log-toggle').addEventListener('click', function() {
         const content = document.querySelector('.ai-log-content');
@@ -441,10 +545,12 @@ function setupAIPlayer() {
             // Reset the AI's memory while keeping some basic configuration
             const instructions = aiPlayer.instructions;
             const isActive = aiPlayer.isActive;
+            const captureInterval = aiPlayer.captureInterval;
             
             // Create a new instance with fresh memory
             aiPlayer = new AIPlayer(g, {
-                instructions: instructions
+                instructions: instructions,
+                captureInterval: captureInterval
             });
             
             // Restore active state if needed
