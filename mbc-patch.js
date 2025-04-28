@@ -21,7 +21,6 @@
         
         try {
             // First, monitor and patch the core UnimplementedException handling
-            // This is a direct approach that will catch the exception regardless of MBC structure
             const originalHandleException = GameboyJS.Gameboy.prototype.handleException;
             GameboyJS.Gameboy.prototype.handleException = function(e) {
                 // Check if this is a cartridge clock not supported error

@@ -120,6 +120,65 @@
             font-weight: bold;
             color: #ccc;
         }
+        
+        /* New AI Log styles */
+        #ai-log-container {
+            background-color: #222;
+            border: 1px solid #444;
+            border-radius: 4px;
+            margin-top: 15px;
+            max-height: 300px;
+            overflow-y: auto;
+            padding: 10px;
+        }
+        #ai-log-container h4 {
+            margin: 8px 0;
+            color: #4285f4;
+            border-bottom: 1px solid #444;
+            padding-bottom: 5px;
+        }
+        .ai-analysis {
+            background-color: #2a2a2a;
+            padding: 10px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+        }
+        .ai-history ul {
+            list-style-type: none;
+            padding: 0;
+            margin: 0;
+        }
+        .ai-history li {
+            padding: 4px 0;
+            border-bottom: 1px dotted #333;
+        }
+        .log-time {
+            color: #888;
+            font-size: 0.9em;
+        }
+        .log-error {
+            color: #ff6b6b;
+        }
+        .log-info {
+            color: #ddd;
+        }
+        .ai-log-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 5px;
+        }
+        .ai-log-title {
+            font-weight: bold;
+            color: #4285f4;
+        }
+        .ai-log-toggle {
+            background: none;
+            border: none;
+            color: #999;
+            cursor: pointer;
+            font-size: 14px;
+        }
     </style>
 </head>
 <body>
@@ -169,6 +228,21 @@
     </div>
     <button id="ai-toggle" class="ai-toggle">Enable AI Player</button>
     <span id="ai-status" class="ai-status">Inactive</span>
+    
+    <div id="ai-log-container">
+        <div class="ai-log-header">
+            <span class="ai-log-title">AI Player Log</span>
+            <button class="ai-log-toggle" id="ai-log-toggle">Show/Hide</button>
+        </div>
+        <div class="ai-log-content">
+            <div class="ai-history">
+                <h4>Recent Actions:</h4>
+                <ul>
+                    <li class="log-info"><span class="log-time">[Time]</span> Waiting for AI actions...</li>
+                </ul>
+            </div>
+        </div>
+    </div>
 </div>
 
 <div class="rom-section">
@@ -290,6 +364,18 @@ function setupAIPlayer() {
     
     document.getElementById('ai-instructions').addEventListener('change', function() {
         aiPlayer.setInstructions(this.value);
+    });
+    
+    // Toggle AI log visibility
+    document.getElementById('ai-log-toggle').addEventListener('click', function() {
+        const content = document.querySelector('.ai-log-content');
+        if (content.style.display === 'none') {
+            content.style.display = 'block';
+            this.textContent = 'Hide';
+        } else {
+            content.style.display = 'none';
+            this.textContent = 'Show';
+        }
     });
 }
 
