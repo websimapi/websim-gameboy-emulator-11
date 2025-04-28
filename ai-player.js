@@ -8,12 +8,37 @@ class AIPlayer {
     this.conversationHistory = [];
     this.processingActions = false;
     
-    // Action tracking
+    // Enhanced memory and history tracking
+    this.gameMemory = {
+      states: [],           // Stores screenshots with timestamps
+      actions: [],          // All actions taken
+      patterns: {},         // Detected patterns of behavior
+      successStates: [],    // States that led to progress
+      failureStates: [],    // States that were problematic
+      keyAreas: {},         // Important areas identified in the game
+      progressMarkers: []   // Indicators of progress in the game
+    };
+    
+    // Config for history management
+    this.maxStates = 10;           // Max number of full state snapshots to keep
+    this.maxActions = 100;         // Max number of actions to remember
+    this.patternThreshold = 3;     // Min occurrences to recognize a pattern
+    this.maxLogEntries = 10;       // UI log display limit
+    
+    // Action tracking for UI
     this.actionHistory = [];
     this.thoughtLog = [];
-    this.maxLogEntries = 10; // Maximum number of entries to keep in history
     this.currentAnalysis = "";
     this.lastScreenshot = null;
+    
+    // Performance metrics
+    this.metrics = {
+      actionCount: 0,
+      uniqueActionsCount: 0,
+      successRate: 0,
+      stuckCount: 0,
+      lastProgressTime: Date.now()
+    };
   }
   
   toggle(enable) {
@@ -64,7 +89,10 @@ class AIPlayer {
       const imageDataUrl = canvas.toDataURL('image/png');
       this.lastScreenshot = imageDataUrl;
       
-      // Call the LLM with the screenshot and instructions
+      // Save the current state to memory
+      this.saveGameState(imageDataUrl);
+      
+      // Call the LLM with the screenshot, instructions, and history
       await this.callLLM(imageDataUrl);
     } catch (error) {
       this.logAction("Error in AI capture process: " + error.message, "error");
@@ -78,24 +106,87 @@ class AIPlayer {
     }
   }
   
+  saveGameState(imageDataUrl) {
+    const state = {
+      timestamp: Date.now(),
+      image: imageDataUrl,
+      actions: [...this.actionHistory.slice(0, 10)], // Last 10 actions
+      metrics: {...this.metrics}
+    };
+    
+    // Add state to memory, maintaining max size
+    this.gameMemory.states.unshift(state);
+    if (this.gameMemory.states.length > this.maxStates) {
+      this.gameMemory.states = this.gameMemory.states.slice(0, this.maxStates);
+    }
+    
+    // Check for stuck state (repeated similar states)
+    this.detectStuckState();
+  }
+  
+  detectStuckState() {
+    // Simple implementation: check if many actions with no progress
+    if (this.gameMemory.states.length >= 3) {
+      const timeSinceLastProgress = Date.now() - this.metrics.lastProgressTime;
+      if (timeSinceLastProgress > 30000) { // 30 seconds
+        this.metrics.stuckCount++;
+        this.logAction("Possible stuck state detected. Trying different approach.", "warning");
+      }
+    }
+  }
+  
+  // Detect repetitive patterns in actions
+  detectPatterns() {
+    // Count sequences of 2-4 actions that repeat
+    const actions = this.gameMemory.actions.slice(0, 30); // Look at last 30 actions
+    
+    if (actions.length < 6) return; // Need enough actions to find patterns
+    
+    const sequences = {};
+    
+    // Check for sequences of different lengths
+    for (let seqLength = 2; seqLength <= 4; seqLength++) {
+      for (let i = 0; i < actions.length - seqLength; i++) {
+        const seq = actions.slice(i, i + seqLength).map(a => a.button).join(',');
+        sequences[seq] = (sequences[seq] || 0) + 1;
+        
+        // If we find a repeated pattern above threshold
+        if (sequences[seq] >= this.patternThreshold) {
+          this.gameMemory.patterns[seq] = {
+            count: sequences[seq],
+            actions: actions.slice(i, i + seqLength),
+            lastDetected: Date.now()
+          };
+        }
+      }
+    }
+  }
+  
   async callLLM(imageDataUrl) {
     this.processingActions = true;
     this.logAction("Analyzing game state...");
     this.updateLogDisplay();
     
     try {
+      // Prepare context with game history
+      const historyContext = this.prepareHistoryContext();
+      
       const completion = await websim.chat.completions.create({
         messages: [
           {
             role: "system",
-            content: `You are an AI that plays Gameboy games. You will be given a screenshot of a game and need to respond with what buttons to press.
+            content: `You are an AI that plays GameBoy games. You will be given a screenshot of a game and need to respond with what buttons to press.
             
 Your task is to play the game based on the following instructions: ${this.instructions}
 
-First, analyze the screenshot and describe what you see in the game and your reasoning about what to do.
-Then respond with a JSON object that contains:
+${historyContext}
+
+First, analyze the screenshot and describe what you see in the game.
+Then consider your past actions and their results to make better decisions.
+Finally respond with a JSON object that contains:
 1. A "thoughts" field with your analysis of the current game state
-2. An "actions" array of actions to take
+2. A "reflection" field where you reflect on your past actions and their effectiveness
+3. An "actions" array of actions to take
 
 Each action should include: 
 - button: The button to press (A, B, UP, DOWN, LEFT, RIGHT, START, SELECT)
@@ -104,7 +195,8 @@ Each action should include:
 
 Example response:
 {
-  "thoughts": "I can see the player character on the left side of screen. There appears to be an enemy approaching from the right. I should jump over it by pressing the A button.",
+  "thoughts": "I can see the player character on the left side of the screen. There appears to be an enemy approaching from the right. I should jump over it by pressing the A button.",
+  "reflection": "Previously I tried moving left which didn't work because there was a wall. My pattern of repeatedly pressing B didn't achieve anything. I should try a different approach.",
   "actions": [
     {"button": "RIGHT", "duration": 500, "delay": 0},
     {"button": "A", "duration": 100, "delay": 600}
@@ -117,7 +209,7 @@ Example response:
             content: [
               {
                 type: "text",
-                text: "Here is the current state of the game. What buttons should I press next?",
+                text: "Here is the current state of the game. Using your memory of past actions, what should I do next?",
               },
               {
                 type: "image_url",
@@ -149,10 +241,15 @@ Example response:
           this.logAction("AI Analysis: " + response.thoughts.substring(0, 100) + "...");
         }
         
+        // Save reflection if provided
+        if (response.reflection) {
+          this.logAction("AI Reflection: " + response.reflection.substring(0, 100) + "...");
+        }
+        
         // Save this exchange to the conversation history
         this.conversationHistory.push({
           role: "user",
-          content: "Here is the current state of the game. What buttons should I press next?",
+          content: "Here is the current state of the game. What should I do next?",
         });
         
         this.conversationHistory.push({
@@ -169,6 +266,12 @@ Example response:
         if (response.actions && response.actions.length > 0) {
           this.logAction(`Planning to execute ${response.actions.length} actions`);
           await this.processActions(response.actions);
+          
+          // Update metrics
+          this.metrics.actionCount += response.actions.length;
+          
+          // After executing actions, check for patterns
+          this.detectPatterns();
         } else {
           this.logAction("No actions to take at this time");
         }
@@ -186,6 +289,40 @@ Example response:
     }
   }
   
+  prepareHistoryContext() {
+    // Create a summary of past actions and their results
+    let context = `## Game History\n`;
+    
+    // Add info about current metrics
+    context += `You've made ${this.metrics.actionCount} actions total.\n`;
+    
+    // Add info about patterns detected
+    if (Object.keys(this.gameMemory.patterns).length > 0) {
+      context += `\n### Detected Patterns:\n`;
+      for (const [pattern, data] of Object.entries(this.gameMemory.patterns)) {
+        context += `- You've repeated the sequence [${pattern}] ${data.count} times\n`;
+      }
+    }
+    
+    // Add warning if stuck
+    if (this.metrics.stuckCount > 0) {
+      context += `\n### Warning: You may be stuck in a loop. Try a completely different approach.\n`;
+    }
+    
+    // Recent actions history
+    if (this.actionHistory.length > 0) {
+      context += `\n### Recent Actions:\n`;
+      const recentActions = this.actionHistory.slice(0, 15);
+      recentActions.forEach(action => {
+        if (action.button) {
+          context += `- Pressed ${action.button} for ${action.duration}ms\n`;
+        }
+      });
+    }
+    
+    return context;
+  }
+  
   async processActions(actions) {
     if (!actions || !actions.length) {
       console.log("No actions to process");
@@ -195,6 +332,12 @@ Example response:
     console.log("Processing actions:", actions);
     
     for (const action of actions) {
+      // Add to game memory
+      this.gameMemory.actions.push(action);
+      if (this.gameMemory.actions.length > this.maxActions) {
+        this.gameMemory.actions = this.gameMemory.actions.slice(-this.maxActions);
+      }
+      
       // Log the action
       this.logAction(`Executing: ${action.button} (duration: ${action.duration || 100}ms, delay: ${action.delay || 0}ms)`);
       this.updateLogDisplay();
@@ -283,6 +426,29 @@ Example response:
         <p>${this.currentAnalysis}</p>
       </div>`;
     }
+    
+    // Add pattern detection section
+    if (Object.keys(this.gameMemory.patterns).length > 0) {
+      logHTML += `<div class="ai-patterns">
+        <h4>Detected Patterns:</h4>
+        <ul>`;
+      
+      for (const [pattern, data] of Object.entries(this.gameMemory.patterns)) {
+        logHTML += `<li>Repeated sequence: ${pattern} (${data.count} times)</li>`;
+      }
+      
+      logHTML += `</ul>
+      </div>`;
+    }
+    
+    // Add metrics section
+    logHTML += `<div class="ai-metrics">
+      <h4>Performance:</h4>
+      <ul>
+        <li>Total actions: ${this.metrics.actionCount}</li>
+        <li>Stuck count: ${this.metrics.stuckCount}</li>
+      </ul>
+    </div>`;
     
     // Add action history
     logHTML += '<div class="ai-history"><h4>Recent Actions:</h4><ul>';
