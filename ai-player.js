@@ -8,14 +8,301 @@ class AIPlayer {
     this.conversationHistory = [];
     this.processingActions = false;
     
-    // Action tracking
-    this.actionHistory = [];
-    this.thoughtLog = [];
-    this.maxLogEntries = 10; // Maximum number of entries to keep in history
-    this.currentAnalysis = "";
-    this.lastScreenshot = null;
+    // Game templates storage
+    this.gameTemplates = {};
+    this.currentGameTemplate = null;
+    this.detectingGame = false;
+    
+    // Enhanced cognitive architecture
+    this.gameMemory = {
+      // Game state tracking
+      states: [],                // Screenshots with timestamps and metadata
+      currentLocation: null,     // Current perceived location in game
+      worldModel: {              // Spatial understanding of the game world
+        knownLocations: {},      // Mapped locations with coordinates/descriptions
+        connections: {},         // How locations connect to each other
+        obstacles: {},           // Known obstacles and how to overcome them
+        interactables: {}        // Objects that can be interacted with
+      },
+      
+      // Goal and planning system
+      goals: {
+        current: null,           // Current primary goal
+        subgoals: [],            // Ordered list of subgoals to achieve current goal
+        completed: [],           // Successfully achieved goals
+        failed: [],              // Failed goals with reason for failure
+        pending: []              // Goals identified but not yet attempted
+      },
+      
+      // Action and learning systems
+      actions: {
+        history: [],             // Chronological history of all actions
+        effective: {},           // Actions that produced positive outcomes by context
+        ineffective: {},         // Actions that produced negative outcomes by context
+        pending: [],             // Actions queued for execution
+        sequences: {},           // Effective sequences of actions by context
+        stuckBreakers: []        // Special actions that have helped when stuck
+      },
+      
+      // Knowledge representation
+      gameKnowledge: {
+        itemLocations: {},       // Where important items were found
+        mechanics: {},           // Understood game mechanics
+        triggers: {},            // Events that trigger game state changes
+        enemyPatterns: {},       // Observed enemy behaviors
+        puzzleSolutions: {}      // Solutions to encountered puzzles
+      },
+      
+      // Pattern recognition
+      patterns: {
+        detected: {},            // Patterns detected in gameplay
+        repeating: {},           // Repeatedly occurring patterns
+        avoidance: {},           // Patterns to avoid (lead to failure)
+        reinforcement: {}        // Patterns to reinforce (lead to success)
+      },
+      
+      // Performance metrics
+      metrics: {
+        exploration: 0,          // How much of the game has been explored
+        progress: 0,             // Overall progress toward game completion
+        stuckCount: 0,           // Number of times gotten stuck
+        recoveryRate: 0,         // How often successfully recovered from stuck states
+        lastProgressTime: Date.now(),
+        actionSuccessRate: {},   // Success rate of different action types
+        actionCount: 0           // Total actions performed
+      }
+    };
+    
+    // Configuration
+    this.config = {
+      maxStates: 20,             // Max number of full state snapshots to keep
+      maxActions: 200,           // Max number of actions to remember
+      maxConversationHistory: 8, // Max exchanges to keep in conversation history
+      explorationRate: 0.3,      // Chance to try new actions instead of proven ones
+      adaptiveExploration: true, // Adjust exploration rate based on success
+      explorationDecay: 0.95,    // How quickly to reduce exploration after success
+      stuckThreshold: 3,         // How many similar states before considered stuck
+      patternLength: 5,          // Length of action sequences to consider patterns
+      learningRate: 0.1,         // How quickly to adapt to new information
+      maxLogEntries: 10,         // UI log display limit
+      featureExtraction: true    // Extract features from screenshots for better comparison
+    };
+    
+    // UI tracking
+    this.uiState = {
+      actionHistory: [],
+      thoughtLog: [],
+      currentAnalysis: "",
+      lastScreenshot: null,
+      statusMessages: []
+    };
+    
+    // Initialize the planning system
+    this.planner = {
+      createPlan: this.createPlan.bind(this),
+      executePlan: this.executePlan.bind(this),
+      evaluatePlan: this.evaluatePlan.bind(this),
+      adjustPlan: this.adjustPlan.bind(this)
+    };
+    
+    // Register the Pokemon Red template if provided in options
+    this.registerDefaultTemplates();
   }
   
+  // Register default game templates
+  registerDefaultTemplates() {
+    // Register Pokemon Red template
+    const pokemonRedTemplate = {
+      "start_location": {
+        "map": "PlayerHouse2F",
+        "position": {
+          "x": 4,
+          "y": 3
+        },
+        "description": "Player starts in their bedroom in Pallet Town, upstairs (2F)."
+      },
+      "initial_actions": [
+        {
+          "optional": true,
+          "interaction": "PC",
+          "tile": {
+            "x": 1,
+            "y": 0
+          },
+          "interaction_type": "Press A facing the PC",
+          "menu_navigation": [
+            "Turn on PC",
+            "Choose 'Withdraw Item'",
+            "Withdraw 'Potion'"
+          ],
+          "note": "The PC contains a Potion that can help in early battles."
+        }
+      ],
+      "navigate_to_stairs": {
+        "movement_instruction": "Move down to bottom-middle of the room.",
+        "stairs_tile": {
+          "x": 4,
+          "y": 7
+        },
+        "tile_type": "Warp Tile - Stairs",
+        "interaction": "Step onto the stairs tile. No button press needed.",
+        "result": "Automatically transition to PlayerHouse1F (downstairs)."
+      },
+      "first_floor": {
+        "map": "PlayerHouse1F",
+        "description": "Player arrives downstairs in the living room/kitchen area.",
+        "npc_present": "Mom",
+        "optional_interaction": {
+          "npc": "Mom",
+          "interaction_type": "Face and press A",
+          "dialogue": [
+            "Mom: Right. All boys leave home someday. It said so on TV.",
+            "Mom: Professor Oak, next door, is looking for you."
+          ]
+        },
+        "navigate_to_exit": {
+          "movement_instruction": "Move downward toward the door at the bottom center of the room.",
+          "door_tile": {
+            "x": 4,
+            "y": 7
+          },
+          "tile_type": "Warp Tile - Door",
+          "interaction": "Step onto the door tile. No button press needed.",
+          "result": "Automatically exit the house to Pallet Town."
+        }
+      },
+      "pallet_town_outdoors": {
+        "description": "Player is now outside in Pallet Town.",
+        "movement_instruction": "Move north past the neighboring houses.",
+        "grass_warning": "At the very top of Pallet Town is Route 1. If you step into the tall grass, a scripted event will trigger.",
+        "grass_trigger_tile": {
+          "x_range": "2-6",
+          "y": 0
+        },
+        "script_trigger": {
+          "condition": "player_has_no_pokemon",
+          "event": {
+            "npc_spawn": "Professor Oak",
+            "dialogue": [
+              "Hey! Wait! Don't go out!",
+              "It's unsafe! Wild Pokémon live in tall grass!",
+              "You need your own Pokémon for your protection.",
+              "I know! Here, come with me!"
+            ],
+            "action": "Oak walks to player, leads player back to Oak's Lab."
+          }
+        }
+      },
+      "oak_lab_event": {
+        "location": "Oak's Lab",
+        "description": "Inside the lab are Oak, your Rival, and three Poké Balls on a table.",
+        "starter_table": [
+          {
+            "pokeball_position": {
+              "left_ball": "Bulbasaur"
+            },
+            "dialogue": [
+              "Oak: You can have one! Go on, choose!"
+            ]
+          },
+          {
+            "pokeball_position": {
+              "center_ball": "Charmander"
+            },
+            "dialogue": [
+              "Oak: You can have one! Go on, choose!"
+            ]
+          },
+          {
+            "pokeball_position": {
+              "right_ball": "Squirtle"
+            },
+            "dialogue": [
+              "Oak: You can have one! Go on, choose!"
+            ]
+          }
+        ],
+        "interaction_instructions": "Face a Poké Ball and press A to inspect.",
+        "choice_mechanics": {
+          "dialogue_before_choice": "Oak: So! You want the [Pokémon Name]?",
+          "confirmation_prompt": "Are you sure you want [Pokémon Name]?",
+          "yes_result": {
+            "give_pokemon": true,
+            "set_flag": "starter_chosen",
+            "rival_reacts": "Rival will take the type-advantageous Pokémon.",
+            "next_event": "Rival challenges you to a battle inside lab."
+          },
+          "no_result": {
+            "cancel": "Return to choosing a Poké Ball."
+          }
+        }
+      }
+    };
+    
+    this.registerGameTemplate("POKEMON RED", pokemonRedTemplate);
+  }
+  
+  // Method to register a game template
+  registerGameTemplate(gameName, templateData) {
+    if (!gameName) return false;
+    
+    gameName = gameName.toUpperCase();
+    try {
+      if (typeof templateData === 'string') {
+        templateData = JSON.parse(templateData);
+      }
+      this.gameTemplates[gameName] = templateData;
+      this.logAction(`Registered template for ${gameName}`);
+      return true;
+    } catch (e) {
+      this.logAction(`Failed to register template for ${gameName}: ${e.message}`, "error");
+      return false;
+    }
+  }
+  
+  // Method to set current game
+  setGame(gameName) {
+    if (!gameName) return false;
+    
+    gameName = gameName.toUpperCase();
+    if (this.gameTemplates[gameName]) {
+      this.currentGameTemplate = this.gameTemplates[gameName];
+      this.logAction(`Loaded game template for ${gameName}`, "success");
+      this.updateLogDisplay();
+      return true;
+    }
+    
+    this.logAction(`No template found for game: ${gameName}`, "warning");
+    return false;
+  }
+  
+  // Method to attempt to detect the current game
+  detectGame() {
+    if (this.detectingGame) return;
+    
+    this.detectingGame = true;
+    try {
+      // Try to get game name from gameboy
+      const gameName = this.gameboy.cpu?.getGameName?.();
+      if (!gameName) return null;
+      
+      // Check for known games
+      if (gameName.toUpperCase().includes("POKEMON") && 
+          gameName.toUpperCase().includes("RED")) {
+        this.detectingGame = false;
+        return "POKEMON RED";
+      }
+      
+      this.detectingGame = false;
+      return null;
+    } catch (e) {
+      this.detectingGame = false;
+      console.error("Error detecting game:", e);
+      return null;
+    }
+  }
+  
+  // Core AI functionality
   toggle(enable) {
     if (enable === undefined) {
       enable = !this.isActive;
@@ -37,13 +324,11 @@ class AIPlayer {
   }
   
   startCapturing() {
-    // Start capturing on a timer
     this.interval = setTimeout(this.capture.bind(this), this.captureInterval);
     console.log("AI Player activated");
   }
   
   stopCapturing() {
-    // Stop the capture cycle
     if (this.interval) {
       clearTimeout(this.interval);
       this.interval = null;
@@ -62,10 +347,21 @@ class AIPlayer {
       // Get the canvas and convert it to data URL
       const canvas = document.getElementById('canvas');
       const imageDataUrl = canvas.toDataURL('image/png');
-      this.lastScreenshot = imageDataUrl;
+      this.uiState.lastScreenshot = imageDataUrl;
       
-      // Call the LLM with the screenshot and instructions
-      await this.callLLM(imageDataUrl);
+      // Try to detect game if not already set
+      if (!this.currentGameTemplate) {
+        const detectedGame = this.detectGame();
+        if (detectedGame) {
+          this.setGame(detectedGame);
+        }
+      }
+      
+      // Save the current state with enhanced metadata
+      this.saveGameState(imageDataUrl);
+      
+      // Analyze the game state and make decisions
+      await this.analyzeAndAct(imageDataUrl);
     } catch (error) {
       this.logAction("Error in AI capture process: " + error.message, "error");
       console.error("Error in AI capture process:", error);
@@ -78,38 +374,523 @@ class AIPlayer {
     }
   }
   
-  async callLLM(imageDataUrl) {
+  saveGameState(imageDataUrl) {
+    // Create a rich game state snapshot with metadata
+    const state = {
+      timestamp: Date.now(),
+      image: imageDataUrl,
+      metrics: {...this.gameMemory.metrics},
+      currentGoal: this.gameMemory.goals.current,
+      activeSubgoals: [...this.gameMemory.goals.subgoals.slice(0, 3)],
+      recentActions: this.gameMemory.actions.history.slice(0, 10),
+      locationEstimate: this.gameMemory.currentLocation,
+      featureHash: this.generateStateHash(imageDataUrl) // Create a unique signature of the state
+    };
+    
+    // Add state to memory, maintaining max size
+    this.gameMemory.states.unshift(state);
+    if (this.gameMemory.states.length > this.config.maxStates) {
+      this.gameMemory.states = this.gameMemory.states.slice(0, this.config.maxStates);
+    }
+    
+    // Check for stuck state with enhanced detection
+    this.detectStuckState();
+    
+    // Update the world model based on recent observations
+    this.updateWorldModel(state);
+    
+    return state;
+  }
+  
+  // Create a simple hash/signature of the screen to detect similar states
+  generateStateHash(imageDataUrl) {
+    // In a more advanced implementation, this could use actual image processing
+    // For now, we'll just use a simple hash of the data URL
+    let hash = 0;
+    for (let i = 0; i < 100; i++) {
+      const char = imageDataUrl.charCodeAt(Math.floor(imageDataUrl.length / 100 * i));
+      hash = ((hash << 5) - hash) + char;
+      hash = hash & hash; // Convert to 32bit integer
+    }
+    return hash.toString(16);
+  }
+  
+  // Enhanced stuck detection 
+  detectStuckState() {
+    if (this.gameMemory.states.length < 3) return false;
+    
+    // Check if recent states are visually similar
+    const currentStateHash = this.gameMemory.states[0].featureHash;
+    let similarStateCount = 0;
+    
+    // Count similar recent states
+    for (let i = 1; i < Math.min(this.gameMemory.states.length, 5); i++) {
+      if (this.gameMemory.states[i].featureHash === currentStateHash) {
+        similarStateCount++;
+      }
+    }
+    
+    // Check if we've performed diverse actions without state change
+    const recentActionTypes = new Set();
+    this.gameMemory.actions.history.slice(0, 10).forEach(action => {
+      if (action.button) {
+        recentActionTypes.add(action.button);
+      }
+    });
+    
+    // If we have enough similar states and diverse actions, we're stuck
+    if (similarStateCount >= this.config.stuckThreshold - 1 && recentActionTypes.size >= 3) {
+      this.gameMemory.metrics.stuckCount++;
+      
+      // Record the stuck state with context
+      const stuckContext = {
+        timestamp: Date.now(),
+        stateHash: currentStateHash,
+        recentActions: this.gameMemory.actions.history.slice(0, 10),
+        currentGoal: this.gameMemory.goals.current,
+        consecutiveSimilarStates: similarStateCount + 1
+      };
+      
+      // Apply adaptive stuck-breaking strategy
+      this.applyStuckBreakingStrategy(stuckContext);
+      
+      this.logAction("Stuck state detected. Applying recovery strategy.", "warning");
+      return true;
+    }
+    
+    return false;
+  }
+  
+  // Apply an intelligent strategy to break out of stuck states
+  applyStuckBreakingStrategy(stuckContext) {
+    // Check if we have successful stuck-breaking actions from the past
+    if (this.gameMemory.actions.stuckBreakers.length > 0) {
+      // Try a previously successful stuck-breaker that we haven't tried recently
+      const candidateActions = this.gameMemory.actions.stuckBreakers.filter(action => {
+        return !this.gameMemory.actions.history.slice(0, 5).some(
+          recent => recent.button === action.button
+        );
+      });
+      
+      if (candidateActions.length > 0) {
+        // Queue up the most successful stuck-breaker
+        const bestAction = candidateActions[0];
+        this.gameMemory.actions.pending.push({
+          button: bestAction.button,
+          duration: bestAction.duration || 500,
+          delay: 0,
+          reason: "stuck_recovery",
+          confidence: 0.9
+        });
+        return;
+      }
+    }
+    
+    // If no known stuck-breakers, dramatically increase exploration
+    this.config.explorationRate = Math.min(0.9, this.config.explorationRate * 2);
+    
+    // Queue some exploratory actions
+    // 1. Try a long press in a different direction
+    const directions = ["UP", "RIGHT", "DOWN", "LEFT"];
+    const recentDirections = new Set(
+      this.gameMemory.actions.history
+        .slice(0, 5)
+        .filter(a => directions.includes(a.button))
+        .map(a => a.button)
+    );
+    
+    const unusedDirections = directions.filter(dir => !recentDirections.has(dir));
+    
+    if (unusedDirections.length > 0) {
+      // Try a direction we haven't tried recently
+      this.gameMemory.actions.pending.push({
+        button: unusedDirections[0],
+        duration: 1000, // Long press
+        delay: 0,
+        reason: "exploration",
+        confidence: 0.7
+      });
+      
+      // Follow it with an A press
+      this.gameMemory.actions.pending.push({
+        button: "A",
+        duration: 100,
+        delay: 100,
+        reason: "exploration",
+        confidence: 0.6
+      });
+    } else {
+      // If we've tried all directions, do a complex sequence
+      this.gameMemory.actions.pending.push(
+        { button: "START", duration: 100, delay: 0, reason: "stuck_recovery", confidence: 0.5 },
+        { button: "A", duration: 100, delay: 300, reason: "stuck_recovery", confidence: 0.5 },
+        { button: "B", duration: 100, delay: 300, reason: "stuck_recovery", confidence: 0.5 }
+      );
+    }
+  }
+  
+  // Update our understanding of the game world based on observations
+  updateWorldModel(state) {
+    // Extract location information if possible
+    if (this.gameMemory.currentLocation) {
+      // If we have a current location, check if we've moved
+      const previousState = this.gameMemory.states[1];
+      if (previousState && previousState.featureHash !== state.featureHash) {
+        // State changed, we may have moved or triggered something
+        
+        // Record the connection between locations
+        if (!this.gameMemory.worldModel.connections[previousState.locationEstimate]) {
+          this.gameMemory.worldModel.connections[previousState.locationEstimate] = {};
+        }
+        
+        // Find what action caused the transition
+        const transitionAction = this.gameMemory.actions.history[0]; // Most recent action
+        if (transitionAction && transitionAction.button) {
+          // Record that this action led from previous location to current
+          this.gameMemory.worldModel.connections[previousState.locationEstimate][state.locationEstimate] = {
+            action: transitionAction.button,
+            count: 1,
+            success: true
+          };
+        }
+      }
+    }
+    
+    // Update exploration metric based on unique states seen
+    const uniqueStates = new Set(this.gameMemory.states.map(s => s.featureHash)).size;
+    this.gameMemory.metrics.exploration = Math.min(100, uniqueStates);
+  }
+  
+  // Enhanced pattern detection with sequence learning
+  detectPatterns() {
+    // We need enough actions to find meaningful patterns
+    if (this.gameMemory.actions.history.length < this.config.patternLength * 2) return;
+    
+    // Look at recent actions
+    const recentActions = this.gameMemory.actions.history.slice(0, 30);
+    
+    // Find sequences of different lengths
+    for (let seqLength = 3; seqLength <= this.config.patternLength; seqLength++) {
+      const sequences = {};
+      
+      // Scan for repeating sequences
+      for (let i = 0; i <= recentActions.length - seqLength; i++) {
+        // Create a signature for this sequence
+        const seq = recentActions.slice(i, i + seqLength)
+          .filter(a => a.button) // Only include button actions
+          .map(a => a.button).join(',');
+        
+        if (seq.length > 0) {
+          sequences[seq] = (sequences[seq] || 0) + 1;
+          
+          // If we find a repeated pattern
+          if (sequences[seq] >= 3) {
+            const pattern = {
+              sequence: seq.split(','),
+              count: sequences[seq],
+              lastDetected: Date.now()
+            };
+            
+            // Determine if this pattern is associated with progress or being stuck
+            const isStuckPattern = this.gameMemory.metrics.stuckCount > 
+              this.gameMemory.actions.history.length / 100;
+            
+            if (isStuckPattern) {
+              // This pattern may be contributing to being stuck
+              this.gameMemory.patterns.avoidance[seq] = pattern;
+              this.logAction("Detected potentially harmful pattern: " + seq, "warning");
+            } else {
+              // This might be a useful pattern
+              this.gameMemory.patterns.detected[seq] = pattern;
+              
+              // If we've made progress with this pattern, reinforce it
+              if (this.hasRecentlyMadeProgress()) {
+                this.gameMemory.patterns.reinforcement[seq] = pattern;
+                this.logAction("Reinforcing successful pattern: " + seq, "info");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  
+  hasRecentlyMadeProgress() {
+    // Check if we've made progress recently (last 30 seconds)
+    return Date.now() - this.gameMemory.metrics.lastProgressTime < 30000;
+  }
+  
+  // Planning system
+  createPlan() {
+    // If we have no current goal, create one
+    if (!this.gameMemory.goals.current) {
+      this.gameMemory.goals.current = {
+        type: "exploration",
+        description: "Explore the game world and identify objectives",
+        createdAt: Date.now(),
+        status: "active"
+      };
+    }
+    
+    // Based on the current goal, create a plan of action
+    const plan = {
+      goal: this.gameMemory.goals.current,
+      steps: [],
+      createdAt: Date.now(),
+      estimatedSteps: 5,
+      confidence: 0.7
+    };
+    
+    // If we're stuck, prioritize unsticking
+    if (this.gameMemory.metrics.stuckCount > 0 && 
+        Date.now() - this.gameMemory.metrics.lastProgressTime > 20000) {
+      plan.steps.push({
+        type: "unstick",
+        description: "Try to break out of stuck state",
+        actions: this.generateUnstickActions()
+      });
+    }
+    
+    // Add steps based on current goal
+    switch (this.gameMemory.goals.current.type) {
+      case "exploration":
+        plan.steps.push({
+          type: "explore",
+          description: "Navigate in a new direction",
+          actions: this.generateExplorationActions()
+        });
+        break;
+        
+      case "reach_location":
+        if (this.gameMemory.worldModel.knownLocations[this.gameMemory.goals.current.target]) {
+          plan.steps.push({
+            type: "navigate",
+            description: `Navigate to ${this.gameMemory.goals.current.target}`,
+            actions: this.generateNavigationActions(this.gameMemory.goals.current.target)
+          });
+        }
+        break;
+        
+      case "interact":
+        plan.steps.push({
+          type: "interact",
+          description: `Interact with ${this.gameMemory.goals.current.object}`,
+          actions: this.generateInteractionActions(this.gameMemory.goals.current.object)
+        });
+        break;
+        
+      default:
+        // Default to exploration
+        plan.steps.push({
+          type: "explore",
+          description: "Navigate and observe",
+          actions: this.generateExplorationActions()
+        });
+    }
+    
+    return plan;
+  }
+  
+  generateExplorationActions() {
+    // Generate actions that encourage exploration
+    const actions = [];
+    
+    // Choose a direction we haven't tried recently
+    const directions = ["UP", "RIGHT", "DOWN", "LEFT"];
+    const recentDirections = new Set(
+      this.gameMemory.actions.history
+        .slice(0, 5)
+        .filter(a => directions.includes(a.button))
+        .map(a => a.button)
+    );
+    
+    // Prefer directions we haven't tried
+    const candidateDirections = directions.filter(d => !recentDirections.has(d));
+    const direction = candidateDirections.length > 0 ? 
+      candidateDirections[Math.floor(Math.random() * candidateDirections.length)] : 
+      directions[Math.floor(Math.random() * directions.length)];
+    
+    // Add direction press
+    actions.push({
+      button: direction,
+      duration: 500,
+      delay: 0,
+      reason: "exploration"
+    });
+    
+    // Add interaction button press
+    if (Math.random() > 0.5) {
+      actions.push({
+        button: "A",
+        duration: 100,
+        delay: 600,
+        reason: "exploration"
+      });
+    }
+    
+    return actions;
+  }
+  
+  generateUnstickActions() {
+    // Actions specifically designed to break out of stuck states
+    const actions = [];
+    
+    // Try pressing START to access menu or pause, then B to cancel
+    actions.push(
+      { button: "START", duration: 100, delay: 0, reason: "unstick" },
+      { button: "B", duration: 100, delay: 300, reason: "unstick" }
+    );
+    
+    // Try a sequence of different directions
+    actions.push(
+      { button: "UP", duration: 300, delay: 100, reason: "unstick" },
+      { button: "RIGHT", duration: 300, delay: 0, reason: "unstick" },
+      { button: "DOWN", duration: 300, delay: 0, reason: "unstick" },
+      { button: "LEFT", duration: 300, delay: 0, reason: "unstick" }
+    );
+    
+    // Try combination of A + direction
+    actions.push(
+      { button: "A", duration: 100, delay: 100, reason: "unstick" },
+      { button: "RIGHT", duration: 300, delay: 0, reason: "unstick" }
+    );
+    
+    return actions;
+  }
+  
+  generateNavigationActions(targetLocation) {
+    // Given a target location, generate actions to navigate there
+    // This would use the world model to find a path
+    return this.generateExplorationActions(); // Placeholder until we have a more complete world model
+  }
+  
+  generateInteractionActions(object) {
+    // Actions to interact with a specific object
+    const actions = [];
+    
+    // Face the object (if we know which direction it is)
+    if (this.gameMemory.gameKnowledge.itemLocations[object]) {
+      actions.push({
+        button: this.gameMemory.gameKnowledge.itemLocations[object].direction,
+        duration: 100,
+        delay: 0,
+        reason: "interaction"
+      });
+    }
+    
+    // Try interaction buttons
+    actions.push(
+      { button: "A", duration: 100, delay: 100, reason: "interaction" }
+    );
+    
+    return actions;
+  }
+  
+  executePlan(plan) {
+    // Queue up all actions from the plan
+    plan.steps.forEach(step => {
+      step.actions.forEach(action => {
+        this.gameMemory.actions.pending.push(action);
+      });
+    });
+    
+    // Record the plan execution
+    this.gameMemory.goals.current.lastPlan = {
+      executedAt: Date.now(),
+      plan: plan
+    };
+    
+    return true;
+  }
+  
+  evaluatePlan(plan, outcomes) {
+    // Evaluate how well the plan worked
+    let success = false;
+    
+    // Check if state changed
+    if (this.gameMemory.states.length >= 2) {
+      const beforeState = this.gameMemory.states[1].featureHash;
+      const afterState = this.gameMemory.states[0].featureHash;
+      success = beforeState !== afterState;
+    }
+    
+    // Update the goal status
+    if (success) {
+      this.gameMemory.goals.current.progress = 
+        (this.gameMemory.goals.current.progress || 0) + 1;
+      
+      // Record time of progress
+      this.gameMemory.metrics.lastProgressTime = Date.now();
+      
+      // If we've made enough progress, consider the goal complete
+      if (this.gameMemory.goals.current.progress >= 5) {
+        this.gameMemory.goals.current.status = "completed";
+        this.gameMemory.goals.completed.push(this.gameMemory.goals.current);
+        this.gameMemory.goals.current = null;
+      }
+    }
+    
+    return success;
+  }
+  
+  adjustPlan(plan, success) {
+    // Adjust exploration rate based on success
+    if (this.config.adaptiveExploration) {
+      if (success) {
+        // If successful, reduce exploration (focus on what works)
+        this.config.explorationRate *= this.config.explorationDecay;
+      } else {
+        // If unsuccessful, increase exploration
+        this.config.explorationRate = Math.min(0.9, this.config.explorationRate * 1.5);
+      }
+    }
+    
+    return true;
+  }
+  
+  async analyzeAndAct(imageDataUrl) {
     this.processingActions = true;
-    this.logAction("Analyzing game state...");
+    this.logAction("Analyzing game state with enhanced cognitive model...");
     this.updateLogDisplay();
     
     try {
+      // Detect patterns in previous actions
+      this.detectPatterns();
+      
+      // Prepare context with enhanced game history and cognitive model
+      const historyContext = this.prepareHistoryContext();
+      
+      // Use the LLM to analyze the current state
       const completion = await websim.chat.completions.create({
         messages: [
           {
             role: "system",
-            content: `You are an AI that plays Gameboy games. You will be given a screenshot of a game and need to respond with what buttons to press.
+            content: `You are an advanced AI that plays GameBoy games strategically. You have a cognitive architecture that helps you understand and master games.
             
 Your task is to play the game based on the following instructions: ${this.instructions}
 
-First, analyze the screenshot and describe what you see in the game and your reasoning about what to do.
-Then respond with a JSON object that contains:
+${historyContext}
+
+${this.currentGameTemplate ? 'Using the game template provided for guidance.' : ''}
+
+First, analyze the screenshot and describe what you see in the game.
+Then use your cognitive architecture to make decisions:
+1. Update your mental model of the game world
+2. Set or refine goals based on what you observe
+3. Create a plan to achieve those goals
+4. Generate actions to execute the plan
+
+Respond with a JSON object that contains:
 1. A "thoughts" field with your analysis of the current game state
-2. An "actions" array of actions to take
+2. A "modelUpdates" field describing what you've learned about the game world
+3. A "goals" field outlining your current objectives
+4. A "strategy" field explaining your approach
+5. An "actions" array of precise actions to take
 
 Each action should include: 
 - button: The button to press (A, B, UP, DOWN, LEFT, RIGHT, START, SELECT)
 - duration: How long to hold it in milliseconds
-- delay: How long to wait before this action in milliseconds
-
-Example response:
-{
-  "thoughts": "I can see the player character on the left side of screen. There appears to be an enemy approaching from the right. I should jump over it by pressing the A button.",
-  "actions": [
-    {"button": "RIGHT", "duration": 500, "delay": 0},
-    {"button": "A", "duration": 100, "delay": 600}
-  ]
-}`,
+- delay: How long to wait before this action in milliseconds`,
           },
           ...this.conversationHistory,
           {
@@ -117,7 +898,7 @@ Example response:
             content: [
               {
                 type: "text",
-                text: "Here is the current state of the game. What buttons should I press next?",
+                text: "Here is the current state of the game. Use your cognitive architecture to make strategic decisions.",
               },
               {
                 type: "image_url",
@@ -133,26 +914,65 @@ Example response:
       try {
         const response = JSON.parse(completion.content);
         
-        // Save the thought process
+        // Save the thought process with enhanced cognitive details
         if (response.thoughts) {
-          this.currentAnalysis = response.thoughts;
-          this.thoughtLog.unshift({
+          this.uiState.currentAnalysis = response.thoughts;
+          this.uiState.thoughtLog.unshift({
             timestamp: new Date().toISOString(),
             thoughts: response.thoughts
           });
           
           // Trim thought log if too long
-          if (this.thoughtLog.length > this.maxLogEntries) {
-            this.thoughtLog = this.thoughtLog.slice(0, this.maxLogEntries);
+          if (this.uiState.thoughtLog.length > this.config.maxLogEntries) {
+            this.uiState.thoughtLog = this.uiState.thoughtLog.slice(0, this.config.maxLogEntries);
           }
           
           this.logAction("AI Analysis: " + response.thoughts.substring(0, 100) + "...");
         }
         
+        // Update mental model with AI insights - FIX: Check if modelUpdates is a string before calling substring
+        if (response.modelUpdates) {
+          if (typeof response.modelUpdates === 'object') {
+            this.logAction("Updating world model with structured data");
+            // Merge the model updates with our world model
+            Object.assign(this.gameMemory.worldModel, response.modelUpdates);
+          } else if (typeof response.modelUpdates === 'string') {
+            this.logAction("Updating world model: " + response.modelUpdates.substring(0, 100) + "...");
+          } else {
+            this.logAction("Received model updates in unexpected format");
+          }
+        }
+        
+        // Update goals based on AI recommendations
+        if (response.goals) {
+          if (typeof response.goals === 'string') {
+            this.logAction("Setting goals: " + response.goals);
+          } else if (typeof response.goals === 'object') {
+            this.logAction("Setting structured goals");
+            
+            // Update the current goal if provided
+            if (response.goals.current) {
+              this.gameMemory.goals.current = response.goals.current;
+            }
+            
+            // Update subgoals if provided
+            if (response.goals.subgoals) {
+              this.gameMemory.goals.subgoals = response.goals.subgoals;
+            }
+          }
+        }
+        
+        // Save the strategy for future reference
+        if (response.strategy) {
+          if (typeof response.strategy === 'string') {
+            this.logAction("Strategy: " + response.strategy.substring(0, 100) + "...");
+          }
+        }
+        
         // Save this exchange to the conversation history
         this.conversationHistory.push({
           role: "user",
-          content: "Here is the current state of the game. What buttons should I press next?",
+          content: "Here is the current state of the game. What should I do next?",
         });
         
         this.conversationHistory.push({
@@ -160,30 +980,167 @@ Example response:
           content: completion.content,
         });
         
-        // Limit conversation history to last 4 exchanges
-        if (this.conversationHistory.length > 8) {
-          this.conversationHistory = this.conversationHistory.slice(-8);
+        // Limit conversation history to prevent token overuse
+        if (this.conversationHistory.length > this.config.maxConversationHistory) {
+          this.conversationHistory = this.conversationHistory.slice(-this.config.maxConversationHistory);
         }
         
-        // Process the actions
+        // Process the actions with the enhanced action system
         if (response.actions && response.actions.length > 0) {
-          this.logAction(`Planning to execute ${response.actions.length} actions`);
-          await this.processActions(response.actions);
+          this.logAction(`Planning to execute ${response.actions.length} strategic actions`);
+          
+          // Add contextual metadata to actions
+          const enhancedActions = response.actions.map(action => ({
+            ...action,
+            source: "ai_planning",
+            confidence: 0.8,
+            timestamp: Date.now()
+          }));
+          
+          // Execute the actions
+          await this.processActions(enhancedActions);
+          
+          // Record a summary in our metrics
+          this.gameMemory.metrics.actionCount = 
+            (this.gameMemory.metrics.actionCount || 0) + response.actions.length;
+          
+          // After executing actions, check for patterns
+          this.detectPatterns();
         } else {
-          this.logAction("No actions to take at this time");
+          this.logAction("No actions to take at this time - analyzing game state");
         }
       } catch (e) {
         this.logAction("Error processing AI response: " + e.message, "error");
         console.error("Error processing AI response:", e);
         console.log("Raw response:", completion.content);
+        
+        // Fall back to a basic exploration strategy
+        const fallbackActions = this.generateExplorationActions();
+        await this.processActions(fallbackActions);
       }
     } catch (error) {
-      this.logAction("Error calling LLM: " + error.message, "error");
+      this.logAction("Error in analysis phase: " + error.message, "error");
       console.error("Error calling LLM:", error);
+      
+      // Still try to execute a basic strategy
+      const emergencyActions = this.generateUnstickActions();
+      await this.processActions(emergencyActions);
     } finally {
       this.processingActions = false;
       this.updateLogDisplay();
     }
+  }
+  
+  prepareHistoryContext() {
+    // Create a comprehensive context with the cognitive architecture state
+    let context = `## Game Knowledge\n`;
+    
+    // Add current game type if detected
+    if (this.currentGameTemplate) {
+      context += `### Detected Game: ${Object.keys(this.gameTemplates).find(key => 
+        this.gameTemplates[key] === this.currentGameTemplate) || "Unknown"}\n`;
+    }
+    
+    // Add current goals
+    context += `### Current Goals:\n`;
+    if (this.gameMemory.goals.current) {
+      context += `- Primary Goal: ${this.gameMemory.goals.current.description || this.gameMemory.goals.current.type}\n`;
+    } else {
+      context += `- No primary goal set yet\n`;
+    }
+    
+    if (this.gameMemory.goals.subgoals && this.gameMemory.goals.subgoals.length > 0) {
+      context += `- Subgoals:\n`;
+      this.gameMemory.goals.subgoals.slice(0, 3).forEach(goal => {
+        context += `  - ${goal.description || goal.type}\n`;
+      });
+    }
+    
+    // Add exploration status
+    context += `\n### Exploration Status:\n`;
+    context += `- Explored approximately ${this.gameMemory.metrics.exploration}% of the game\n`;
+    context += `- Discovered ${Object.keys(this.gameMemory.worldModel.knownLocations).length} distinct locations\n`;
+    
+    // Add metrics
+    context += `\n### Performance Metrics:\n`;
+    context += `- Total actions: ${this.gameMemory.metrics.actionCount || 0}\n`;
+    context += `- Stuck count: ${this.gameMemory.metrics.stuckCount || 0}\n`;
+    context += `- Time since last progress: ${Math.floor((Date.now() - this.gameMemory.metrics.lastProgressTime) / 1000)} seconds\n`;
+    
+    // Add detected patterns
+    if (Object.keys(this.gameMemory.patterns.detected).length > 0) {
+      context += `\n### Detected Patterns:\n`;
+      for (const [pattern, data] of Object.entries(this.gameMemory.patterns.detected)) {
+        context += `- Pattern [${pattern}] observed ${data.count} times\n`;
+      }
+    }
+    
+    // Add successful strategies
+    if (Object.keys(this.gameMemory.patterns.reinforcement).length > 0) {
+      context += `\n### Successful Strategies:\n`;
+      for (const [pattern, data] of Object.entries(this.gameMemory.patterns.reinforcement)) {
+        context += `- Strategy [${pattern}] has been effective\n`;
+      }
+    }
+    
+    // Add warning if stuck
+    if (this.gameMemory.metrics.stuckCount > 2) {
+      context += `\n### Warning: Repeated stuck states detected. Consider these strategies:\n`;
+      context += `- Try a completely different approach\n`;
+      context += `- Look for interactive elements you haven't engaged with\n`;
+      context += `- Consider whether you need to solve a puzzle or find an item\n`;
+    }
+    
+    // Recent actions history
+    if (this.gameMemory.actions.history.length > 0) {
+      context += `\n### Recent Actions:\n`;
+      const recentActions = this.gameMemory.actions.history.slice(0, 10);
+      recentActions.forEach(action => {
+        if (action.button) {
+          context += `- Pressed ${action.button} for ${action.duration || 100}ms\n`;
+        }
+      });
+    }
+    
+    // Add game template guidance if available
+    if (this.currentGameTemplate) {
+      context += `\n### Game-Specific Guidance:\n`;
+      
+      // Add information from the template in a way that's useful to the AI
+      if (this.currentGameTemplate.start_location) {
+        context += `- Start location: ${this.currentGameTemplate.start_location.description || "Unknown"}\n`;
+      }
+      
+      // Extract key progression information
+      const nextGoals = [];
+      
+      // For Pokemon specifically
+      if (this.currentGameTemplate.navigate_to_stairs) {
+        nextGoals.push("Navigate to stairs: " + this.currentGameTemplate.navigate_to_stairs.movement_instruction);
+      }
+      
+      if (this.currentGameTemplate.first_floor?.navigate_to_exit) {
+        nextGoals.push(this.currentGameTemplate.first_floor.navigate_to_exit.movement_instruction);
+      }
+      
+      if (this.currentGameTemplate.pallet_town_outdoors) {
+        nextGoals.push(this.currentGameTemplate.pallet_town_outdoors.movement_instruction);
+      }
+      
+      if (nextGoals.length > 0) {
+        context += `- Progression steps:\n`;
+        nextGoals.forEach(goal => {
+          context += `  - ${goal}\n`;
+        });
+      }
+      
+      // Add warnings about important triggers
+      if (this.currentGameTemplate.pallet_town_outdoors?.grass_warning) {
+        context += `- Warning: ${this.currentGameTemplate.pallet_town_outdoors.grass_warning}\n`;
+      }
+    }
+    
+    return context;
   }
   
   async processActions(actions) {
@@ -192,11 +1149,24 @@ Example response:
       return;
     }
     
-    console.log("Processing actions:", actions);
+    console.log("Processing strategic actions:", actions);
     
     for (const action of actions) {
-      // Log the action
-      this.logAction(`Executing: ${action.button} (duration: ${action.duration || 100}ms, delay: ${action.delay || 0}ms)`);
+      // Add to game memory with enhanced metadata
+      const actionWithMeta = {
+        ...action,
+        timestamp: Date.now(),
+        stateBeforeHash: this.gameMemory.states[0]?.featureHash,
+        goalContext: this.gameMemory.goals.current?.type
+      };
+      
+      this.gameMemory.actions.history.unshift(actionWithMeta);
+      if (this.gameMemory.actions.history.length > this.config.maxActions) {
+        this.gameMemory.actions.history = this.gameMemory.actions.history.slice(0, this.config.maxActions);
+      }
+      
+      // Log the action with context
+      this.logAction(`Executing: ${action.button} (duration: ${action.duration || 100}ms, delay: ${action.delay || 0}ms, reason: ${action.reason || 'planning'})`);
       this.updateLogDisplay();
       
       // Wait for any delay
@@ -207,17 +1177,18 @@ Example response:
       // Press the button
       this.pressButton(action.button, true);
       
-      // Add to action history
-      this.actionHistory.unshift({
+      // Add to UI action history
+      this.uiState.actionHistory.unshift({
         timestamp: new Date().toISOString(),
         button: action.button,
         duration: action.duration || 100,
-        delay: action.delay || 0
+        delay: action.delay || 0,
+        reason: action.reason || 'execute'
       });
       
       // Trim action history if too long
-      if (this.actionHistory.length > this.maxLogEntries * 3) {
-        this.actionHistory = this.actionHistory.slice(0, this.maxLogEntries * 3);
+      if (this.uiState.actionHistory.length > this.config.maxLogEntries * 3) {
+        this.uiState.actionHistory = this.uiState.actionHistory.slice(0, this.config.maxLogEntries * 3);
       }
       
       // Hold for duration
@@ -230,6 +1201,36 @@ Example response:
       
       // Release the button
       this.pressButton(action.button, false);
+      
+      // For longer button sequences, add a small pause between actions
+      if (actions.length > 1) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+    
+    // After completing actions, check if they resolved a stuck state
+    if (this.gameMemory.metrics.stuckCount > 0) {
+      // Capture a new screenshot to see if state changed
+      const canvas = document.getElementById('canvas');
+      const newImageDataUrl = canvas.toDataURL('image/png');
+      const newStateHash = this.generateStateHash(newImageDataUrl);
+      
+      // If the state changed after our actions
+      if (newStateHash !== this.gameMemory.states[0].featureHash) {
+        // Record which actions helped break the stuck state
+        actions.forEach(action => {
+          this.gameMemory.actions.stuckBreakers.push({
+            button: action.button,
+            duration: action.duration,
+            successCount: 1,
+            lastSuccess: Date.now()
+          });
+        });
+        
+        // Update metrics
+        this.gameMemory.metrics.lastProgressTime = Date.now();
+        this.logAction("Successfully broke out of stuck state!", "success");
+      }
     }
   }
   
@@ -260,11 +1261,16 @@ Example response:
       type: type
     };
     
-    this.actionHistory.unshift(logEntry);
+    this.uiState.actionHistory.unshift(logEntry);
+    this.uiState.statusMessages.unshift(logEntry);
     
-    // Trim log if it gets too large
-    if (this.actionHistory.length > this.maxLogEntries * 3) {
-      this.actionHistory = this.actionHistory.slice(0, this.maxLogEntries * 3);
+    // Trim logs if they get too large
+    if (this.uiState.actionHistory.length > this.config.maxLogEntries * 3) {
+      this.uiState.actionHistory = this.uiState.actionHistory.slice(0, this.config.maxLogEntries * 3);
+    }
+    
+    if (this.uiState.statusMessages.length > this.config.maxLogEntries * 2) {
+      this.uiState.statusMessages = this.uiState.statusMessages.slice(0, this.config.maxLogEntries * 2);
     }
     
     console.log(`[AI Player] ${message}`);
@@ -277,19 +1283,74 @@ Example response:
     let logHTML = '<div class="ai-log-content">';
     
     // Add current analysis
-    if (this.currentAnalysis) {
+    if (this.uiState.currentAnalysis) {
       logHTML += `<div class="ai-analysis">
         <h4>Current Analysis:</h4>
-        <p>${this.currentAnalysis}</p>
+        <p>${this.uiState.currentAnalysis}</p>
+      </div>`;
+    }
+    
+    // Add current goals section
+    if (this.gameMemory.goals.current) {
+      logHTML += `<div class="ai-goals">
+        <h4>Current Goals:</h4>
+        <p><strong>Primary:</strong> ${this.gameMemory.goals.current.description || this.gameMemory.goals.current.type}</p>`;
+      
+      if (this.gameMemory.goals.subgoals && this.gameMemory.goals.subgoals.length > 0) {
+        logHTML += `<p><strong>Subgoals:</strong></p><ul>`;
+        this.gameMemory.goals.subgoals.slice(0, 3).forEach(goal => {
+          logHTML += `<li>${goal.description || goal.type}</li>`;
+        });
+        logHTML += `</ul>`;
+      }
+      
+      logHTML += `</div>`;
+    }
+    
+    // Add pattern detection section
+    if (Object.keys(this.gameMemory.patterns.detected).length > 0) {
+      logHTML += `<div class="ai-patterns">
+        <h4>Detected Patterns:</h4>
+        <ul>`;
+      
+      for (const [pattern, data] of Object.entries(this.gameMemory.patterns.detected)) {
+        logHTML += `<li>Pattern: ${pattern} (${data.count} times)</li>`;
+      }
+      
+      logHTML += `</ul>
+      </div>`;
+    }
+    
+    // Add metrics section
+    logHTML += `<div class="ai-metrics">
+      <h4>Performance:</h4>
+      <ul>
+        <li>Total actions: ${this.gameMemory.metrics.actionCount || 0}</li>
+        <li>Stuck count: ${this.gameMemory.metrics.stuckCount || 0}</li>
+        <li>Exploration: ${this.gameMemory.metrics.exploration || 0}%</li>
+        <li>Time since progress: ${Math.floor((Date.now() - this.gameMemory.metrics.lastProgressTime) / 1000)}s</li>
+      </ul>
+    </div>`;
+    
+    // Add game template info if available
+    if (this.currentGameTemplate) {
+      const gameName = Object.keys(this.gameTemplates).find(key => 
+        this.gameTemplates[key] === this.currentGameTemplate) || "Unknown";
+      
+      logHTML += `<div class="ai-game-template">
+        <h4>Game Template:</h4>
+        <p>Using template for: <strong>${gameName}</strong></p>
       </div>`;
     }
     
     // Add action history
     logHTML += '<div class="ai-history"><h4>Recent Actions:</h4><ul>';
-    for (let i = 0; i < Math.min(this.actionHistory.length, this.maxLogEntries); i++) {
-      const log = this.actionHistory[i];
+    for (let i = 0; i < Math.min(this.uiState.actionHistory.length, this.config.maxLogEntries); i++) {
+      const log = this.uiState.actionHistory[i];
       const time = new Date(log.timestamp).toLocaleTimeString();
-      const className = log.type === "error" ? "log-error" : "log-info";
+      const className = log.type === "error" ? "log-error" : 
+                       log.type === "warning" ? "log-warning" : 
+                       log.type === "success" ? "log-success" : "log-info";
       
       logHTML += `<li class="${className}"><span class="log-time">[${time}]</span> ${log.message}</li>`;
     }

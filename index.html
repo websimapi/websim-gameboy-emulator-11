@@ -121,13 +121,13 @@
             color: #ccc;
         }
         
-        /* New AI Log styles */
+        /* Enhanced AI Log styles */
         #ai-log-container {
             background-color: #222;
             border: 1px solid #444;
             border-radius: 4px;
             margin-top: 15px;
-            max-height: 300px;
+            max-height: 600px;
             overflow-y: auto;
             padding: 10px;
         }
@@ -143,7 +143,13 @@
             border-radius: 4px;
             margin-bottom: 15px;
         }
-        .ai-history ul {
+        .ai-patterns, .ai-metrics, .ai-goals, .ai-game-template {
+            background-color: #2a2a2a;
+            padding: 10px;
+            border-radius: 4px;
+            margin-bottom: 15px;
+        }
+        .ai-history ul, .ai-patterns ul, .ai-metrics ul, .ai-goals ul {
             list-style-type: none;
             padding: 0;
             margin: 0;
@@ -159,8 +165,14 @@
         .log-error {
             color: #ff6b6b;
         }
+        .log-warning {
+            color: #ffd166;
+        }
         .log-info {
             color: #ddd;
+        }
+        .log-success {
+            color: #6bcb77;
         }
         .ai-log-header {
             display: flex;
@@ -178,6 +190,51 @@
             color: #999;
             cursor: pointer;
             font-size: 14px;
+        }
+        .ai-controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 15px 0;
+        }
+        .ai-controls button {
+            background-color: #555;
+            border: none;
+            color: white;
+            padding: 5px 10px;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        .ai-controls button:hover {
+            background-color: #666;
+        }
+        
+        /* Game template controls */
+        .game-template-section {
+            background-color: #2d3748;
+            padding: 10px;
+            border-radius: 5px;
+            margin-top: 15px;
+        }
+        #game-templates {
+            width: 100%;
+            padding: 8px;
+            background-color: #444;
+            color: white;
+            border: 1px solid #555;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .template-apply-btn {
+            background-color: #38a169;
+            border: none;
+            color: white;
+            padding: 8px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .template-apply-btn:hover {
+            background-color: #48bb78;
         }
     </style>
 </head>
@@ -220,21 +277,59 @@
 <p id="error" class="hide"></p>
 
 <div id="ai-section">
-    <h3>AI Player</h3>
-    <p>Let the AI play the game for you!</p>
+    <h3>Enhanced AI Player</h3>
+    <p>Let the advanced cognitive AI play the game with improved memory, learning, and goal-oriented behavior!</p>
     <div>
         <label for="ai-instructions">Instructions for the AI:</label>
-        <textarea id="ai-instructions" placeholder="Try to complete the first level. Collect all items and defeat enemies.">Try to play the game well. Explore the world and progress through the game.</textarea>
+        <textarea id="ai-instructions" placeholder="Try to complete the first level. Collect all items and defeat enemies.">Explore the game world, understand its mechanics, and try to make progress toward completing the game goals.</textarea>
     </div>
     <button id="ai-toggle" class="ai-toggle">Enable AI Player</button>
     <span id="ai-status" class="ai-status">Inactive</span>
     
+    <div class="game-template-section">
+        <h4>Game-Specific Templates</h4>
+        <p>Select a game template to help the AI understand game-specific mechanics and progression:</p>
+        <select id="game-templates">
+            <option value="">-- Select a game template --</option>
+            <option value="POKEMON RED">Pokemon Red</option>
+        </select>
+        <button id="apply-template" class="template-apply-btn">Apply Template</button>
+    </div>
+    
+    <div class="ai-controls">
+        <button id="ai-reset-memory">Reset Memory</button>
+        <button id="ai-set-exploration">Increase Exploration</button>
+        <button id="ai-unstuck">Unstuck Strategy</button>
+    </div>
+    
     <div id="ai-log-container">
         <div class="ai-log-header">
-            <span class="ai-log-title">AI Player Log</span>
+            <span class="ai-log-title">AI Cognitive System</span>
             <button class="ai-log-toggle" id="ai-log-toggle">Show/Hide</button>
         </div>
         <div class="ai-log-content">
+            <div class="ai-analysis">
+                <h4>Current Analysis:</h4>
+                <p>Waiting for AI to analyze the game...</p>
+            </div>
+            <div class="ai-goals">
+                <h4>Current Goals:</h4>
+                <p>No goals established yet</p>
+            </div>
+            <div class="ai-patterns">
+                <h4>Detected Patterns:</h4>
+                <ul>
+                    <li>No patterns detected yet</li>
+                </ul>
+            </div>
+            <div class="ai-metrics">
+                <h4>Performance:</h4>
+                <ul>
+                    <li>Total actions: 0</li>
+                    <li>Stuck count: 0</li>
+                    <li>Exploration: 0%</li>
+                </ul>
+            </div>
             <div class="ai-history">
                 <h4>Recent Actions:</h4>
                 <ul>
@@ -281,7 +376,6 @@
 
 <script src="./gameboy.js"></script>
 <script src="./mbc-patch.js"></script>
-<script src="./opcode-patch.js"></script>
 <script src="./ai-player.js"></script>
 
 <script>
@@ -347,7 +441,7 @@ function setupGameboy() {
     g.setSoundEnabled(document.getElementById('sound-enable').checked);
     g.setScreenZoom(document.getElementById('screen-zoom').value);
     
-    // Initialize AI Player
+    // Initialize Enhanced AI Player
     setupAIPlayer();
 }
 
@@ -376,6 +470,63 @@ function setupAIPlayer() {
         } else {
             content.style.display = 'none';
             this.textContent = 'Show';
+        }
+    });
+    
+    // Additional advanced control buttons
+    document.getElementById('ai-reset-memory').addEventListener('click', function() {
+        if (aiPlayer) {
+            // Reset the AI's memory while keeping some basic configuration
+            const instructions = aiPlayer.instructions;
+            const isActive = aiPlayer.isActive;
+            
+            // Create a new instance with fresh memory
+            aiPlayer = new AIPlayer(g, {
+                instructions: instructions
+            });
+            
+            // Restore active state if needed
+            if (isActive) {
+                aiPlayer.toggle(true);
+            }
+            
+            aiPlayer.logAction("Memory and cognitive model reset", "info");
+            aiPlayer.updateLogDisplay();
+        }
+    });
+    
+    document.getElementById('ai-set-exploration').addEventListener('click', function() {
+        if (aiPlayer) {
+            // Increase exploration rate to try new approaches
+            aiPlayer.config.explorationRate = Math.min(0.9, aiPlayer.config.explorationRate + 0.2);
+            aiPlayer.logAction(`Increased exploration rate to ${aiPlayer.config.explorationRate.toFixed(2)}`, "info");
+            aiPlayer.updateLogDisplay();
+        }
+    });
+    
+    document.getElementById('ai-unstuck').addEventListener('click', function() {
+        if (aiPlayer) {
+            // Execute unstuck strategy immediately
+            const unstuckActions = aiPlayer.generateUnstickActions();
+            aiPlayer.logAction("Executing manual unstuck strategy", "info");
+            aiPlayer.processActions(unstuckActions);
+            aiPlayer.updateLogDisplay();
+        }
+    });
+    
+    // Game template controls
+    document.getElementById('apply-template').addEventListener('click', function() {
+        const templateSelect = document.getElementById('game-templates');
+        const selectedTemplate = templateSelect.value;
+        
+        if (selectedTemplate && aiPlayer) {
+            const success = aiPlayer.setGame(selectedTemplate);
+            if (success) {
+                aiPlayer.logAction(`Applied ${selectedTemplate} template successfully`, "success");
+            } else {
+                aiPlayer.logAction(`Failed to apply ${selectedTemplate} template`, "error");
+            }
+            aiPlayer.updateLogDisplay();
         }
     });
 }
