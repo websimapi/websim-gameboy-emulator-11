@@ -27,8 +27,9 @@ class AIPlayer {
       
       // Goal and planning system
       goals: {
-        current: null,           // Current primary goal
-        subgoals: [],            // Ordered list of subgoals to achieve current goal
+        primary: null,           // Main objective (complete the game)
+        secondary: [],           // Intermediate objectives (reach specific area, acquire key item)
+        tertiary: [],            // Immediate tasks (talk to NPC, defeat enemy)
         completed: [],           // Successfully achieved goals
         failed: [],              // Failed goals with reason for failure
         pending: []              // Goals identified but not yet attempted
@@ -61,6 +62,14 @@ class AIPlayer {
         reinforcement: {}        // Patterns to reinforce (lead to success)
       },
       
+      // Enhanced object recognition
+      objectMemory: {
+        knownObjects: {},        // Objects recognized with their visual signatures
+        interactableObjects: {}, // Objects that can be interacted with (NPCs, items, etc.)
+        regions: {},             // Game map regions with exploration status
+        gridHistory: {},         // Grid-based history of exploration
+      },
+      
       // Performance metrics
       metrics: {
         exploration: 0,          // How much of the game has been explored
@@ -85,6 +94,13 @@ class AIPlayer {
       patternLength: 5,          // Length of action sequences to consider patterns
       learningRate: 0.1,         // How quickly to adapt to new information
       maxLogEntries: 10,         // UI log display limit
+      gridSize: 8,               // Size of grid for object recognition
+      objectMemorySize: 50,      // Max number of objects to remember
+      goalPriorities: {
+        primary: 10,             // Weight for primary goal 
+        secondary: 5,            // Weight for secondary goals
+        tertiary: 1              // Weight for tertiary goals
+      },
       featureExtraction: true    // Extract features from screenshots for better comparison
     };
     
@@ -93,8 +109,10 @@ class AIPlayer {
       actionHistory: [],
       thoughtLog: [],
       currentAnalysis: "",
+      objectLibrary: {},         // Visual library of recognized objects
       lastScreenshot: null,
-      statusMessages: []
+      statusMessages: [],
+      regionMap: null,           // Visual representation of explored regions
     };
     
     // Initialize the planning system
@@ -103,6 +121,14 @@ class AIPlayer {
       executePlan: this.executePlan.bind(this),
       evaluatePlan: this.evaluatePlan.bind(this),
       adjustPlan: this.adjustPlan.bind(this)
+    };
+    
+    // Initialize object recognition system
+    this.objectRecognition = {
+      gridifyScreen: this.gridifyScreen.bind(this),
+      recognizeObjects: this.recognizeObjects.bind(this),
+      updateObjectLibrary: this.updateObjectLibrary.bind(this),
+      compareObjects: this.compareObjects.bind(this)
     };
     
     // Register the Pokemon Red template if provided in options
@@ -268,12 +294,193 @@ class AIPlayer {
     if (this.gameTemplates[gameName]) {
       this.currentGameTemplate = this.gameTemplates[gameName];
       this.logAction(`Loaded game template for ${gameName}`, "success");
+      
+      // Set appropriate goals based on the template
+      this.initializeGoalsFromTemplate();
+      
       this.updateLogDisplay();
       return true;
     }
     
     this.logAction(`No template found for game: ${gameName}`, "warning");
     return false;
+  }
+  
+  // Initialize goals based on the current template
+  initializeGoalsFromTemplate() {
+    if (!this.currentGameTemplate) return;
+    
+    // Set primary goal
+    this.gameMemory.goals.primary = {
+      type: "complete_game",
+      description: "Complete the game's main objective",
+      createdAt: Date.now(),
+      status: "active",
+      progress: 0
+    };
+    
+    // Set secondary goals based on template sections
+    const secondaryGoals = [];
+    
+    // Create a goal for each major section in the template
+    if (this.currentGameTemplate.navigate_to_stairs) {
+      secondaryGoals.push({
+        type: "navigate",
+        description: "Go downstairs from bedroom",
+        createdAt: Date.now(),
+        status: "active",
+        target: "stairs",
+        instructions: this.currentGameTemplate.navigate_to_stairs.movement_instruction,
+        progress: 0
+      });
+    }
+    
+    if (this.currentGameTemplate.first_floor) {
+      secondaryGoals.push({
+        type: "exit_house",
+        description: "Exit house to town",
+        createdAt: Date.now(),
+        status: "pending",
+        target: "house_exit",
+        instructions: this.currentGameTemplate.first_floor.navigate_to_exit.movement_instruction,
+        progress: 0,
+        prerequisite: "navigate" // Requires completion of the navigate goal
+      });
+    }
+    
+    if (this.currentGameTemplate.pallet_town_outdoors) {
+      secondaryGoals.push({
+        type: "trigger_oak",
+        description: "Trigger Professor Oak encounter",
+        createdAt: Date.now(),
+        status: "pending",
+        target: "grass_edge",
+        instructions: this.currentGameTemplate.pallet_town_outdoors.movement_instruction,
+        progress: 0,
+        prerequisite: "exit_house" // Requires exiting the house
+      });
+    }
+    
+    if (this.currentGameTemplate.oak_lab_event) {
+      secondaryGoals.push({
+        type: "choose_starter",
+        description: "Choose a starter Pokémon",
+        createdAt: Date.now(),
+        status: "pending",
+        target: "pokeball",
+        instructions: this.currentGameTemplate.oak_lab_event.interaction_instructions,
+        progress: 0,
+        prerequisite: "trigger_oak" // Requires Oak encounter
+      });
+    }
+    
+    this.gameMemory.goals.secondary = secondaryGoals;
+    
+    // Create initial tertiary goals (immediate tasks)
+    this.updateTertiaryGoals();
+  }
+  
+  // Update tertiary goals based on active secondary goals
+  updateTertiaryGoals() {
+    // Clear current tertiary goals
+    this.gameMemory.goals.tertiary = [];
+    
+    // Find the first active secondary goal
+    const activeSecondaryGoal = this.gameMemory.goals.secondary.find(
+      goal => goal.status === "active"
+    );
+    
+    if (!activeSecondaryGoal) {
+      // If no active secondary goal, check if any can be activated
+      const pendingGoal = this.gameMemory.goals.secondary.find(
+        goal => goal.status === "pending" && this.canActivateGoal(goal)
+      );
+      
+      if (pendingGoal) {
+        pendingGoal.status = "active";
+        this.updateTertiaryGoals(); // Recursive call now that we have an active goal
+        return;
+      } else {
+        // No activatable goals, set a default exploration tertiary goal
+        this.gameMemory.goals.tertiary.push({
+          type: "explore",
+          description: "Explore current area to find next objective",
+          createdAt: Date.now(),
+          status: "active",
+          progress: 0
+        });
+        return;
+      }
+    }
+    
+    // Create tertiary goals based on the active secondary goal
+    switch (activeSecondaryGoal.type) {
+      case "navigate":
+        // Create navigation sub-tasks
+        this.gameMemory.goals.tertiary.push({
+          type: "move_down",
+          description: "Move down toward the stairs",
+          createdAt: Date.now(),
+          status: "active",
+          progress: 0,
+          parentGoal: activeSecondaryGoal.type
+        });
+        break;
+        
+      case "exit_house":
+        this.gameMemory.goals.tertiary.push({
+          type: "move_down",
+          description: "Move down toward the house exit",
+          createdAt: Date.now(),
+          status: "active",
+          progress: 0,
+          parentGoal: activeSecondaryGoal.type
+        });
+        break;
+        
+      case "trigger_oak":
+        this.gameMemory.goals.tertiary.push({
+          type: "move_up",
+          description: "Move up toward Route 1",
+          createdAt: Date.now(),
+          status: "active",
+          progress: 0,
+          parentGoal: activeSecondaryGoal.type
+        });
+        break;
+        
+      case "choose_starter":
+        this.gameMemory.goals.tertiary.push({
+          type: "interact",
+          description: "Approach and select a starter Pokémon",
+          createdAt: Date.now(),
+          status: "active",
+          progress: 0,
+          parentGoal: activeSecondaryGoal.type
+        });
+        break;
+        
+      default:
+        // Generic exploration task if we don't recognize the secondary goal
+        this.gameMemory.goals.tertiary.push({
+          type: "explore",
+          description: "Explore the area to progress toward: " + activeSecondaryGoal.description,
+          createdAt: Date.now(),
+          status: "active",
+          progress: 0,
+          parentGoal: activeSecondaryGoal.type
+        });
+    }
+  }
+  
+  // Check if a goal can be activated based on prerequisites
+  canActivateGoal(goal) {
+    if (!goal.prerequisite) return true;
+    
+    // Check if the prerequisite goal is completed
+    return this.gameMemory.goals.completed.some(
+      completedGoal => completedGoal.type === goal.prerequisite
+    );
   }
   
   // Method to attempt to detect the current game
@@ -357,6 +564,9 @@ class AIPlayer {
         }
       }
       
+      // Process the screen for object recognition
+      this.processScreenForObjects(imageDataUrl);
+      
       // Save the current state with enhanced metadata
       this.saveGameState(imageDataUrl);
       
@@ -374,17 +584,253 @@ class AIPlayer {
     }
   }
   
+  // Process the screen image to detect and recognize objects
+  processScreenForObjects(imageDataUrl) {
+    // Create a grid representation of the screen
+    const grid = this.gridifyScreen(imageDataUrl);
+    
+    // Update the region exploration map
+    this.updateRegionMap(grid);
+    
+    // Try to recognize objects in the grid
+    const detectedObjects = this.recognizeObjects(grid);
+    
+    // Update the object library with any new objects
+    if (detectedObjects.length > 0) {
+      this.updateObjectLibrary(detectedObjects);
+      
+      // Log the detection of new objects
+      this.logAction(`Detected ${detectedObjects.length} potential objects on screen`, "info");
+    }
+  }
+  
+  // Divide the screen into a grid for object detection
+  gridifyScreen(imageDataUrl) {
+    // In a real implementation, this would use canvas operations to analyze the image
+    // For this simulation, we'll create a virtual grid
+    
+    const gridSize = this.config.gridSize;
+    const grid = {
+      cells: [],
+      timestamp: Date.now(),
+      imageHash: this.generateStateHash(imageDataUrl)
+    };
+    
+    // Create gridSize x gridSize grid
+    for (let y = 0; y < gridSize; y++) {
+      const row = [];
+      for (let x = 0; x < gridSize; x++) {
+        row.push({
+          x: x,
+          y: y, 
+          // In a real implementation, this would contain color data for this cell
+          colorSignature: `${this.generateCellHash(imageDataUrl, x, y, gridSize)}`,
+          isEmpty: Math.random() > 0.7 // Simulate empty detection
+        });
+      }
+      grid.cells.push(row);
+    }
+    
+    return grid;
+  }
+  
+  // Generate a hash for a specific grid cell from the image
+  generateCellHash(imageDataUrl, gridX, gridY, gridSize) {
+    // In a real implementation, this would extract the cell from the image
+    // and calculate a hash based on its pixel values
+    
+    // For simulation, create a deterministic hash based on input
+    const baseHash = this.generateStateHash(imageDataUrl);
+    return `${baseHash.substring(0, 4)}-${gridX}-${gridY}`;
+  }
+  
+  // Update the region map with new explorations
+  updateRegionMap(grid) {
+    // Initialize region map if not existing
+    if (!this.uiState.regionMap) {
+      this.uiState.regionMap = {
+        explored: new Set(),
+        interesting: new Set(),
+        blocked: new Set()
+      };
+    }
+    
+    // For each cell in the grid, mark it as explored
+    for (let y = 0; y < grid.cells.length; y++) {
+      for (let x = 0; x < grid.cells[y].length; x++) {
+        const cell = grid.cells[y][x];
+        const cellKey = `${cell.x},${cell.y}`;
+        
+        // Mark as explored
+        this.uiState.regionMap.explored.add(cellKey);
+        
+        // Check if this cell is interesting (not empty)
+        if (!cell.isEmpty) {
+          this.uiState.regionMap.interesting.add(cellKey);
+        }
+      }
+    }
+    
+    // Store this grid in history
+    const gridKey = `grid-${grid.timestamp}`;
+    this.gameMemory.objectMemory.gridHistory[gridKey] = grid;
+    
+    // Limit size of grid history
+    const gridKeys = Object.keys(this.gameMemory.objectMemory.gridHistory);
+    if (gridKeys.length > this.config.maxStates) {
+      delete this.gameMemory.objectMemory.gridHistory[gridKeys[0]];
+    }
+  }
+  
+  // Recognize potential objects in a grid
+  recognizeObjects(grid) {
+    const detectedObjects = [];
+    
+    // Look for interesting patterns in the grid
+    for (let y = 0; y < grid.cells.length - 1; y++) {
+      for (let x = 0; x < grid.cells[y].length - 1; x++) {
+        // Check if this could be an object (2x2 area of non-empty cells)
+        if (!grid.cells[y][x].isEmpty && 
+            !grid.cells[y][x+1].isEmpty && 
+            !grid.cells[y+1][x].isEmpty && 
+            !grid.cells[y+1][x+1].isEmpty) {
+          
+          // This could be an object spanning a 2x2 area
+          const objectSignature = this.generateObjectSignature(grid, x, y, 2, 2);
+          
+          detectedObjects.push({
+            x: x,
+            y: y, 
+            width: 2,
+            height: 2,
+            signature: objectSignature,
+            timestamp: Date.now(),
+            // Check if this matches any known object
+            matchedObject: this.findMatchingKnownObject(objectSignature)
+          });
+        }
+      }
+    }
+    
+    return detectedObjects;
+  }
+  
+  // Generate a signature for an object based on grid cells
+  generateObjectSignature(grid, startX, startY, width, height) {
+    let signature = "";
+    
+    for (let y = startY; y < startY + height && y < grid.cells.length; y++) {
+      for (let x = startX; x < startX + width && x < grid.cells[y].length; x++) {
+        signature += grid.cells[y][x].colorSignature + ";";
+      }
+    }
+    
+    return signature;
+  }
+  
+  // Find if a signature matches any known object
+  findMatchingKnownObject(signature) {
+    for (const [objectId, object] of Object.entries(this.gameMemory.objectMemory.knownObjects)) {
+      if (this.compareObjects(signature, object.signature) > 0.8) {
+        return {
+          id: objectId,
+          name: object.name,
+          type: object.type,
+          confidence: this.compareObjects(signature, object.signature)
+        };
+      }
+    }
+    
+    return null;
+  }
+  
+  // Compare two object signatures to determine similarity (0-1)
+  compareObjects(signature1, signature2) {
+    // In a real implementation, this would do proper image comparison
+    // For simulation, we'll use a simple string comparison
+    
+    if (signature1 === signature2) return 1.0;
+    
+    // Calculate a similarity score
+    const parts1 = signature1.split(';');
+    const parts2 = signature2.split(';');
+    
+    let matchCount = 0;
+    const minLength = Math.min(parts1.length, parts2.length);
+    
+    for (let i = 0; i < minLength; i++) {
+      if (parts1[i] === parts2[i]) {
+        matchCount++;
+      }
+    }
+    
+    return matchCount / minLength;
+  }
+  
+  // Update the object library with newly detected objects
+  updateObjectLibrary(detectedObjects) {
+    for (const object of detectedObjects) {
+      // If this object already has a match, update its last seen time
+      if (object.matchedObject) {
+        const knownObject = this.gameMemory.objectMemory.knownObjects[object.matchedObject.id];
+        if (knownObject) {
+          knownObject.lastSeen = Date.now();
+          knownObject.seenCount++;
+          continue;
+        }
+      }
+      
+      // Otherwise, add as a new object
+      const objectId = `obj-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      
+      this.gameMemory.objectMemory.knownObjects[objectId] = {
+        id: objectId,
+        name: `Unknown Object ${Object.keys(this.gameMemory.objectMemory.knownObjects).length + 1}`,
+        type: "unknown",
+        signature: object.signature,
+        firstSeen: Date.now(),
+        lastSeen: Date.now(),
+        position: { x: object.x, y: object.y },
+        size: { width: object.width, height: object.height },
+        seenCount: 1,
+        interactions: []
+      };
+      
+      // Limit object memory size
+      if (Object.keys(this.gameMemory.objectMemory.knownObjects).length > this.config.objectMemorySize) {
+        // Remove the least recently seen object
+        let oldestId = null;
+        let oldestTime = Infinity;
+        
+        for (const [id, obj] of Object.entries(this.gameMemory.objectMemory.knownObjects)) {
+          if (obj.lastSeen < oldestTime) {
+            oldestTime = obj.lastSeen;
+            oldestId = id;
+          }
+        }
+        
+        if (oldestId) {
+          delete this.gameMemory.objectMemory.knownObjects[oldestId];
+        }
+      }
+    }
+  }
+  
   saveGameState(imageDataUrl) {
     // Create a rich game state snapshot with metadata
     const state = {
       timestamp: Date.now(),
       image: imageDataUrl,
       metrics: {...this.gameMemory.metrics},
-      currentGoal: this.gameMemory.goals.current,
-      activeSubgoals: [...this.gameMemory.goals.subgoals.slice(0, 3)],
+      goals: {
+        primary: this.gameMemory.goals.primary,
+        activeSecondary: this.gameMemory.goals.secondary.find(g => g.status === 'active'),
+        activeTertiary: this.gameMemory.goals.tertiary.find(g => g.status === 'active')
+      },
       recentActions: this.gameMemory.actions.history.slice(0, 10),
       locationEstimate: this.gameMemory.currentLocation,
-      featureHash: this.generateStateHash(imageDataUrl) // Create a unique signature of the state
+      featureHash: this.generateStateHash(imageDataUrl), // Create a unique signature of the state
+      detectedObjects: Object.keys(this.gameMemory.objectMemory.knownObjects).length
     };
     
     // Add state to memory, maintaining max size
@@ -447,8 +893,13 @@ class AIPlayer {
         timestamp: Date.now(),
         stateHash: currentStateHash,
         recentActions: this.gameMemory.actions.history.slice(0, 10),
-        currentGoal: this.gameMemory.goals.current,
-        consecutiveSimilarStates: similarStateCount + 1
+        goals: {
+          primary: this.gameMemory.goals.primary,
+          activeSecondary: this.gameMemory.goals.secondary.find(g => g.status === 'active'),
+          activeTertiary: this.gameMemory.goals.tertiary.find(g => g.status === 'active')
+        },
+        consecutiveSimilarStates: similarStateCount + 1,
+        knownObjects: Object.keys(this.gameMemory.objectMemory.knownObjects).length
       };
       
       // Apply adaptive stuck-breaking strategy
@@ -526,6 +977,60 @@ class AIPlayer {
         { button: "A", duration: 100, delay: 300, reason: "stuck_recovery", confidence: 0.5 },
         { button: "B", duration: 100, delay: 300, reason: "stuck_recovery", confidence: 0.5 }
       );
+    }
+    
+    // Also adjust goals if we're stuck for too long
+    if (stuckContext.consecutiveSimilarStates > this.config.stuckThreshold * 2) {
+      this.adjustGoalsForStuckState();
+    }
+  }
+  
+  // Adjust goals when stuck for an extended period
+  adjustGoalsForStuckState() {
+    // Check if we have a tertiary goal that might be causing the stuck state
+    const activeTertiary = this.gameMemory.goals.tertiary.find(g => g.status === 'active');
+    
+    if (activeTertiary) {
+      // Mark this goal as failed
+      activeTertiary.status = "failed";
+      activeTertiary.failReason = "Got stuck while attempting";
+      
+      this.gameMemory.goals.failed.push(activeTertiary);
+      
+      // Remove from tertiary goals
+      this.gameMemory.goals.tertiary = this.gameMemory.goals.tertiary.filter(
+        g => g.id !== activeTertiary.id
+      );
+      
+      // Add a new exploration goal
+      this.gameMemory.goals.tertiary.push({
+        type: "explore_alternate",
+        description: "Find an alternate path after getting stuck",
+        createdAt: Date.now(),
+        status: "active",
+        progress: 0
+      });
+      
+      this.logAction("Changed tertiary goal due to stuck state", "info");
+    }
+    
+    // If we've been stuck too many times on the same secondary goal, 
+    // consider changing it as well
+    const activeSecondary = this.gameMemory.goals.secondary.find(g => g.status === 'active');
+    if (activeSecondary && this.gameMemory.metrics.stuckCount > 5) {
+      // Only change secondary goal in extreme cases
+      if (this.gameMemory.metrics.stuckCount > 10) {
+        activeSecondary.status = "blocked";
+        this.gameMemory.goals.failed.push({
+          ...activeSecondary,
+          failReason: "Excessive stuck states while attempting"
+        });
+        
+        // Try to activate the next secondary goal
+        this.updateTertiaryGoals();
+        
+        this.logAction("Changed secondary goal due to excessive stuck states", "warning");
+      }
     }
   }
   
@@ -622,9 +1127,9 @@ class AIPlayer {
   
   // Planning system
   createPlan() {
-    // If we have no current goal, create one
-    if (!this.gameMemory.goals.current) {
-      this.gameMemory.goals.current = {
+    // If we have no primary goal, create one
+    if (!this.gameMemory.goals.primary) {
+      this.gameMemory.goals.primary = {
         type: "exploration",
         description: "Explore the game world and identify objectives",
         createdAt: Date.now(),
@@ -632,9 +1137,13 @@ class AIPlayer {
       };
     }
     
-    // Based on the current goal, create a plan of action
+    // Based on the goals, create a plan of action
     const plan = {
-      goal: this.gameMemory.goals.current,
+      goals: {
+        primary: this.gameMemory.goals.primary,
+        secondary: this.gameMemory.goals.secondary.find(g => g.status === 'active'),
+        tertiary: this.gameMemory.goals.tertiary.find(g => g.status === 'active')
+      },
       steps: [],
       createdAt: Date.now(),
       estimatedSteps: 5,
@@ -651,44 +1160,87 @@ class AIPlayer {
       });
     }
     
-    // Add steps based on current goal
-    switch (this.gameMemory.goals.current.type) {
-      case "exploration":
-        plan.steps.push({
-          type: "explore",
-          description: "Navigate in a new direction",
-          actions: this.generateExplorationActions()
-        });
-        break;
-        
-      case "reach_location":
-        if (this.gameMemory.worldModel.knownLocations[this.gameMemory.goals.current.target]) {
+    // Add steps based on active tertiary goal
+    const activeTertiary = this.gameMemory.goals.tertiary.find(g => g.status === 'active');
+    
+    if (activeTertiary) {
+      switch (activeTertiary.type) {
+        case "move_down":
           plan.steps.push({
             type: "navigate",
-            description: `Navigate to ${this.gameMemory.goals.current.target}`,
-            actions: this.generateNavigationActions(this.gameMemory.goals.current.target)
+            description: "Move downward",
+            actions: this.generateDirectionalActions("DOWN")
           });
-        }
-        break;
-        
-      case "interact":
-        plan.steps.push({
-          type: "interact",
-          description: `Interact with ${this.gameMemory.goals.current.object}`,
-          actions: this.generateInteractionActions(this.gameMemory.goals.current.object)
-        });
-        break;
-        
-      default:
-        // Default to exploration
-        plan.steps.push({
-          type: "explore",
-          description: "Navigate and observe",
-          actions: this.generateExplorationActions()
-        });
+          break;
+          
+        case "move_up":
+          plan.steps.push({
+            type: "navigate",
+            description: "Move upward",
+            actions: this.generateDirectionalActions("UP")
+          });
+          break;
+          
+        case "interact":
+          plan.steps.push({
+            type: "interact",
+            description: `Interact with nearby objects`,
+            actions: this.generateInteractionActions()
+          });
+          break;
+          
+        case "explore":
+        case "explore_alternate":
+          plan.steps.push({
+            type: "explore",
+            description: "Navigate and observe",
+            actions: this.generateExplorationActions()
+          });
+          break;
+          
+        default:
+          // Default to exploration
+          plan.steps.push({
+            type: "explore",
+            description: "Explore current area",
+            actions: this.generateExplorationActions()
+          });
+      }
+    } else {
+      // No active tertiary goal, default to exploration
+      plan.steps.push({
+        type: "explore",
+        description: "Explore current area to find next objective",
+        actions: this.generateExplorationActions()
+      });
     }
     
     return plan;
+  }
+  
+  generateDirectionalActions(direction) {
+    // Generate a sequence of actions moving in the specified direction
+    const actions = [];
+    
+    // Add main directional press
+    actions.push({
+      button: direction,
+      duration: 500,
+      delay: 0,
+      reason: "navigation"
+    });
+    
+    // Add potential interaction at destination
+    if (Math.random() > 0.5) {
+      actions.push({
+        button: "A",
+        duration: 100,
+        delay: 600,
+        reason: "interaction"
+      });
+    }
+    
+    return actions;
   }
   
   generateExplorationActions() {
@@ -758,30 +1310,44 @@ class AIPlayer {
     return actions;
   }
   
-  generateNavigationActions(targetLocation) {
-    // Given a target location, generate actions to navigate there
-    // This would use the world model to find a path
-    return this.generateExplorationActions(); // Placeholder until we have a more complete world model
-  }
-  
-  generateInteractionActions(object) {
-    // Actions to interact with a specific object
+  generateInteractionActions() {
+    // Actions to interact with nearby objects
     const actions = [];
     
-    // Face the object (if we know which direction it is)
-    if (this.gameMemory.gameKnowledge.itemLocations[object]) {
-      actions.push({
-        button: this.gameMemory.gameKnowledge.itemLocations[object].direction,
-        duration: 100,
-        delay: 0,
-        reason: "interaction"
-      });
-    }
+    // First look at known objects that might be nearby
+    const recentObjects = Object.values(this.gameMemory.objectMemory.knownObjects)
+      .filter(obj => Date.now() - obj.lastSeen < 10000)
+      .sort((a, b) => b.lastSeen - a.lastSeen);
     
-    // Try interaction buttons
-    actions.push(
-      { button: "A", duration: 100, delay: 100, reason: "interaction" }
-    );
+    if (recentObjects.length > 0) {
+      // We have recently seen objects to interact with
+      const obj = recentObjects[0];
+      
+      // Try to face and interact with the object
+      // Determine direction based on object position
+      let direction = "DOWN"; // Default
+      
+      // In a real implementation, we would calculate this based on object position
+      // relative to player position in the grid
+      
+      actions.push(
+        { button: direction, duration: 100, delay: 0, reason: "position_for_interaction" },
+        { button: "A", duration: 100, delay: 200, reason: "interact_with_object" }
+      );
+      
+      // Record this interaction with the object
+      obj.interactions.push({
+        timestamp: Date.now(),
+        action: "A",
+        result: "unknown" // Will be updated after we see if state changes
+      });
+    } else {
+      // No specific objects, try generic interaction
+      actions.push(
+        { button: "A", duration: 100, delay: 0, reason: "interaction" },
+        { button: "B", duration: 100, delay: 300, reason: "interaction" }
+      );
+    }
     
     return actions;
   }
@@ -795,10 +1361,12 @@ class AIPlayer {
     });
     
     // Record the plan execution
-    this.gameMemory.goals.current.lastPlan = {
-      executedAt: Date.now(),
-      plan: plan
-    };
+    if (this.gameMemory.goals.primary) {
+      this.gameMemory.goals.primary.lastPlan = {
+        executedAt: Date.now(),
+        plan: plan
+      };
+    }
     
     return true;
   }
@@ -814,19 +1382,55 @@ class AIPlayer {
       success = beforeState !== afterState;
     }
     
-    // Update the goal status
+    // Update the active goals based on success
     if (success) {
-      this.gameMemory.goals.current.progress = 
-        (this.gameMemory.goals.current.progress || 0) + 1;
-      
-      // Record time of progress
+      // Mark time of progress
       this.gameMemory.metrics.lastProgressTime = Date.now();
       
-      // If we've made enough progress, consider the goal complete
-      if (this.gameMemory.goals.current.progress >= 5) {
-        this.gameMemory.goals.current.status = "completed";
-        this.gameMemory.goals.completed.push(this.gameMemory.goals.current);
-        this.gameMemory.goals.current = null;
+      // Update primary goal progress
+      if (this.gameMemory.goals.primary) {
+        this.gameMemory.goals.primary.progress = 
+          (this.gameMemory.goals.primary.progress || 0) + 1;
+      }
+      
+      // Update active tertiary goal
+      const activeTertiary = this.gameMemory.goals.tertiary.find(g => g.status === 'active');
+      if (activeTertiary) {
+        activeTertiary.progress = (activeTertiary.progress || 0) + 1;
+        
+        // Check if tertiary goal is complete
+        if (activeTertiary.progress >= 3) {
+          activeTertiary.status = "completed";
+          this.gameMemory.goals.completed.push(activeTertiary);
+          
+          // Remove from tertiary goals
+          this.gameMemory.goals.tertiary = this.gameMemory.goals.tertiary.filter(
+            g => g.id !== activeTertiary.id
+          );
+          
+          // Check if this completes a secondary goal
+          if (activeTertiary.parentGoal) {
+            const parentGoal = this.gameMemory.goals.secondary.find(
+              g => g.type === activeTertiary.parentGoal && g.status === 'active'
+            );
+            
+            if (parentGoal) {
+              parentGoal.progress = (parentGoal.progress || 0) + 1;
+              
+              // Check if secondary goal is complete
+              if (parentGoal.progress >= 2) {
+                parentGoal.status = "completed";
+                this.gameMemory.goals.completed.push(parentGoal);
+                
+                // Update tertiary goals to reflect new active secondary goal
+                this.updateTertiaryGoals();
+              }
+            }
+          }
+          
+          // Create new tertiary goals if needed
+          this.updateTertiaryGoals();
+        }
       }
     }
     
@@ -927,10 +1531,12 @@ Each action should include:
             this.uiState.thoughtLog = this.uiState.thoughtLog.slice(0, this.config.maxLogEntries);
           }
           
-          this.logAction("AI Analysis: " + response.thoughts.substring(0, 100) + "...");
+          this.logAction("AI Analysis: " + (typeof response.thoughts === 'string' ? 
+            response.thoughts.substring(0, 100) + "..." : 
+            "Complex analysis completed"));
         }
         
-        // Update mental model with AI insights - FIX: Check if modelUpdates is a string before calling substring
+        // Update mental model with AI insights
         if (response.modelUpdates) {
           if (typeof response.modelUpdates === 'object') {
             this.logAction("Updating world model with structured data");
@@ -950,14 +1556,52 @@ Each action should include:
           } else if (typeof response.goals === 'object') {
             this.logAction("Setting structured goals");
             
-            // Update the current goal if provided
-            if (response.goals.current) {
-              this.gameMemory.goals.current = response.goals.current;
+            // Update the primary goal if provided
+            if (response.goals.primary) {
+              this.gameMemory.goals.primary = response.goals.primary;
             }
             
-            // Update subgoals if provided
-            if (response.goals.subgoals) {
-              this.gameMemory.goals.subgoals = response.goals.subgoals;
+            // Update secondary goals if provided
+            if (response.goals.secondary) {
+              // If it's an array, replace all secondary goals
+              if (Array.isArray(response.goals.secondary)) {
+                this.gameMemory.goals.secondary = response.goals.secondary;
+              } else {
+                // Otherwise just update the active one
+                const activeIndex = this.gameMemory.goals.secondary.findIndex(g => g.status === 'active');
+                if (activeIndex >= 0) {
+                  this.gameMemory.goals.secondary[activeIndex] = {
+                    ...this.gameMemory.goals.secondary[activeIndex],
+                    ...response.goals.secondary
+                  };
+                } else {
+                  // No active secondary goal, add this as a new one
+                  this.gameMemory.goals.secondary.push({
+                    ...response.goals.secondary,
+                    status: 'active'
+                  });
+                }
+              }
+            }
+            
+            // Update tertiary goals if provided
+            if (response.goals.tertiary) {
+              if (Array.isArray(response.goals.tertiary)) {
+                this.gameMemory.goals.tertiary = response.goals.tertiary;
+              } else {
+                const activeIndex = this.gameMemory.goals.tertiary.findIndex(g => g.status === 'active');
+                if (activeIndex >= 0) {
+                  this.gameMemory.goals.tertiary[activeIndex] = {
+                    ...this.gameMemory.goals.tertiary[activeIndex],
+                    ...response.goals.tertiary
+                  };
+                } else {
+                  this.gameMemory.goals.tertiary.push({
+                    ...response.goals.tertiary,
+                    status: 'active'
+                  });
+                }
+              }
             }
           }
         }
@@ -1041,18 +1685,60 @@ Each action should include:
         this.gameTemplates[key] === this.currentGameTemplate) || "Unknown"}\n`;
     }
     
-    // Add current goals
-    context += `### Current Goals:\n`;
-    if (this.gameMemory.goals.current) {
-      context += `- Primary Goal: ${this.gameMemory.goals.current.description || this.gameMemory.goals.current.type}\n`;
+    // Add current goals hierarchy
+    context += `### Goal Hierarchy:\n`;
+    
+    // Primary goal
+    if (this.gameMemory.goals.primary) {
+      context += `- Primary Goal (${this.gameMemory.goals.primary.progress || 0}% complete): ${this.gameMemory.goals.primary.description || this.gameMemory.goals.primary.type}\n`;
     } else {
       context += `- No primary goal set yet\n`;
     }
     
-    if (this.gameMemory.goals.subgoals && this.gameMemory.goals.subgoals.length > 0) {
-      context += `- Subgoals:\n`;
-      this.gameMemory.goals.subgoals.slice(0, 3).forEach(goal => {
-        context += `  - ${goal.description || goal.type}\n`;
+    // Secondary goals
+    context += `- Secondary Goals:\n`;
+    const activeSecondary = this.gameMemory.goals.secondary.find(g => g.status === 'active');
+    if (activeSecondary) {
+      context += `  - ACTIVE (${activeSecondary.progress || 0}% complete): ${activeSecondary.description || activeSecondary.type}\n`;
+    }
+    
+    const pendingSecondary = this.gameMemory.goals.secondary.filter(g => g.status === 'pending');
+    if (pendingSecondary.length > 0) {
+      pendingSecondary.slice(0, 3).forEach(goal => {
+        context += `  - PENDING: ${goal.description || goal.type}\n`;
+      });
+    }
+    
+    // Tertiary goals
+    context += `- Tertiary Goals (immediate tasks):\n`;
+    const activeTertiary = this.gameMemory.goals.tertiary.find(g => g.status === 'active');
+    if (activeTertiary) {
+      context += `  - ACTIVE (${activeTertiary.progress || 0}% complete): ${activeTertiary.description || activeTertiary.type}\n`;
+    } else {
+      context += `  - No active tertiary goal\n`;
+    }
+    
+    // Add completed goals
+    if (this.gameMemory.goals.completed.length > 0) {
+      context += `\n### Recently Completed Goals:\n`;
+      this.gameMemory.goals.completed.slice(0, 3).forEach(goal => {
+        context += `- ${goal.description || goal.type}\n`;
+      });
+    }
+    
+    // Add detected objects information
+    context += `\n### Object Recognition:\n`;
+    context += `- Detected ${Object.keys(this.gameMemory.objectMemory.knownObjects).length} distinct objects in the game\n`;
+    
+    // List a few recently seen objects
+    const recentObjects = Object.values(this.gameMemory.objectMemory.knownObjects)
+      .sort((a, b) => b.lastSeen - a.lastSeen)
+      .slice(0, 3);
+    
+    if (recentObjects.length > 0) {
+      context += `- Recently seen objects:\n`;
+      recentObjects.forEach(obj => {
+        context += `  - ${obj.name} (seen ${obj.seenCount} times)\n`;
       });
     }
     
@@ -1070,17 +1756,21 @@ Each action should include:
     // Add detected patterns
     if (Object.keys(this.gameMemory.patterns.detected).length > 0) {
       context += `\n### Detected Patterns:\n`;
-      for (const [pattern, data] of Object.entries(this.gameMemory.patterns.detected)) {
-        context += `- Pattern [${pattern}] observed ${data.count} times\n`;
-      }
+      Object.entries(this.gameMemory.patterns.detected)
+        .slice(0, 3)
+        .forEach(([pattern, data]) => {
+          context += `- Pattern [${pattern}] observed ${data.count} times\n`;
+        });
     }
     
     // Add successful strategies
     if (Object.keys(this.gameMemory.patterns.reinforcement).length > 0) {
       context += `\n### Successful Strategies:\n`;
-      for (const [pattern, data] of Object.entries(this.gameMemory.patterns.reinforcement)) {
-        context += `- Strategy [${pattern}] has been effective\n`;
-      }
+      Object.entries(this.gameMemory.patterns.reinforcement)
+        .slice(0, 3)
+        .forEach(([pattern, data]) => {
+          context += `- Strategy [${pattern}] has been effective\n`;
+        });
     }
     
     // Add warning if stuck
@@ -1094,7 +1784,7 @@ Each action should include:
     // Recent actions history
     if (this.gameMemory.actions.history.length > 0) {
       context += `\n### Recent Actions:\n`;
-      const recentActions = this.gameMemory.actions.history.slice(0, 10);
+      const recentActions = this.gameMemory.actions.history.slice(0, 8);
       recentActions.forEach(action => {
         if (action.button) {
           context += `- Pressed ${action.button} for ${action.duration || 100}ms\n`;
@@ -1157,7 +1847,11 @@ Each action should include:
         ...action,
         timestamp: Date.now(),
         stateBeforeHash: this.gameMemory.states[0]?.featureHash,
-        goalContext: this.gameMemory.goals.current?.type
+        goalContext: {
+          primary: this.gameMemory.goals.primary?.type,
+          secondary: this.gameMemory.goals.secondary.find(g => g.status === 'active')?.type,
+          tertiary: this.gameMemory.goals.tertiary.find(g => g.status === 'active')?.type
+        }
       };
       
       this.gameMemory.actions.history.unshift(actionWithMeta);
@@ -1290,16 +1984,46 @@ Each action should include:
       </div>`;
     }
     
-    // Add current goals section
-    if (this.gameMemory.goals.current) {
-      logHTML += `<div class="ai-goals">
-        <h4>Current Goals:</h4>
-        <p><strong>Primary:</strong> ${this.gameMemory.goals.current.description || this.gameMemory.goals.current.type}</p>`;
+    // Add current goals section with hierarchy
+    logHTML += `<div class="ai-goals">
+      <h4>Goal Hierarchy:</h4>`;
+    
+    // Primary goal
+    if (this.gameMemory.goals.primary) {
+      logHTML += `<p><strong>Primary Goal:</strong> ${this.gameMemory.goals.primary.description || this.gameMemory.goals.primary.type} (${this.gameMemory.goals.primary.progress || 0}%)</p>`;
+    }
+    
+    // Secondary goals
+    const activeSecondary = this.gameMemory.goals.secondary.find(g => g.status === 'active');
+    if (activeSecondary) {
+      logHTML += `<p><strong>Active Secondary:</strong> ${activeSecondary.description || activeSecondary.type} (${activeSecondary.progress || 0}%)</p>`;
+    }
+    
+    // Tertiary goals
+    const activeTertiary = this.gameMemory.goals.tertiary.find(g => g.status === 'active');
+    if (activeTertiary) {
+      logHTML += `<p><strong>Current Task:</strong> ${activeTertiary.description || activeTertiary.type} (${activeTertiary.progress || 0}%)</p>`;
+    }
+    
+    logHTML += `</div>`;
+    
+    // Add object recognition section
+    const objectCount = Object.keys(this.gameMemory.objectMemory.knownObjects).length;
+    if (objectCount > 0) {
+      logHTML += `<div class="ai-objects">
+        <h4>Object Recognition:</h4>
+        <p>Identified ${objectCount} distinct objects in the game world</p>`;
       
-      if (this.gameMemory.goals.subgoals && this.gameMemory.goals.subgoals.length > 0) {
-        logHTML += `<p><strong>Subgoals:</strong></p><ul>`;
-        this.gameMemory.goals.subgoals.slice(0, 3).forEach(goal => {
-          logHTML += `<li>${goal.description || goal.type}</li>`;
+      // Show most recently seen objects
+      const recentObjects = Object.values(this.gameMemory.objectMemory.knownObjects)
+        .sort((a, b) => b.lastSeen - a.lastSeen)
+        .slice(0, 3);
+      
+      if (recentObjects.length > 0) {
+        logHTML += `<ul>`;
+        recentObjects.forEach(obj => {
+          const timeAgo = Math.floor((Date.now() - obj.lastSeen) / 1000);
+          logHTML += `<li>${obj.name} (seen ${obj.seenCount} times, ${timeAgo}s ago)</li>`;
         });
         logHTML += `</ul>`;
       }
@@ -1313,8 +2037,29 @@ Each action should include:
         <h4>Detected Patterns:</h4>
         <ul>`;
       
-      for (const [pattern, data] of Object.entries(this.gameMemory.patterns.detected)) {
-        logHTML += `<li>Pattern: ${pattern} (${data.count} times)</li>`;
+      // Show detected patterns
+      Object.entries(this.gameMemory.patterns.detected)
+        .slice(0, 3)
+        .forEach(([pattern, data]) => {
+          logHTML += `<li>Pattern: ${pattern} (${data.count} times)</li>`;
+        });
+      
+      // Show reinforced patterns
+      if (Object.keys(this.gameMemory.patterns.reinforcement).length > 0) {
+        Object.entries(this.gameMemory.patterns.reinforcement)
+          .slice(0, 2)
+          .forEach(([pattern, data]) => {
+            logHTML += `<li class="log-success">Effective: ${pattern}</li>`;
+          });
+      }
+      
+      // Show patterns to avoid
+      if (Object.keys(this.gameMemory.patterns.avoidance).length > 0) {
+        Object.entries(this.gameMemory.patterns.avoidance)
+          .slice(0, 2)
+          .forEach(([pattern, data]) => {
+            logHTML += `<li class="log-error">Avoid: ${pattern}</li>`;
+          });
       }
       
       logHTML += `</ul>
@@ -1329,8 +2074,20 @@ Each action should include:
         <li>Stuck count: ${this.gameMemory.metrics.stuckCount || 0}</li>
         <li>Exploration: ${this.gameMemory.metrics.exploration || 0}%</li>
         <li>Time since progress: ${Math.floor((Date.now() - this.gameMemory.metrics.lastProgressTime) / 1000)}s</li>
+        <li>Exploration rate: ${(this.config.explorationRate * 100).toFixed(1)}%</li>
       </ul>
     </div>`;
+    
+    // Add region exploration map visualization if available
+    if (this.uiState.regionMap) {
+      const exploredCount = this.uiState.regionMap.explored.size;
+      const interestingCount = this.uiState.regionMap.interesting.size;
+      
+      logHTML += `<div class="ai-region-map">
+        <h4>Exploration Map:</h4>
+        <p>Explored ${exploredCount} grid cells, found ${interestingCount} points of interest</p>
+      </div>`;
+    }
     
     // Add game template info if available
     if (this.currentGameTemplate) {
