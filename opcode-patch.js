@@ -1,59 +1,64 @@
 /**
- * opcode-patch.js
+ * Opcode Patch for GameboyJS
  * 
- * This patch adds handlers for undefined GameBoy CPU opcodes.
- * The GameBoy CPU has several undefined opcodes (0xD3, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD)
- * When emulating games that (accidentally or intentionally) use these opcodes, we need to handle them gracefully.
+ * This patch adds support for undocumented/missing opcodes like 0xFD
+ * that might be used by some ROMs.
  */
 
 (function() {
-    // Wait for GameboyJS to be loaded
+    // Wait until the document is loaded and GameboyJS is available
     function applyPatch() {
-        if (!window.GameboyJS || !window.GameboyJS.opcodeMap) {
-            console.log("Waiting for GameboyJS to load before applying opcode patch...");
-            setTimeout(applyPatch, 100);
+        if (!window.GameboyJS) {
+            console.log("GameboyJS not found, waiting to apply opcode patch...");
+            setTimeout(applyPatch, 300);
             return;
         }
 
-        console.log("Applying undefined opcode patch...");
+        console.log("Applying opcode patch...");
 
-        // List of undefined opcodes that need handlers
-        const undefinedOpcodes = [0xD3, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD];
-        
-        // Add a no-op handler for each undefined opcode
-        undefinedOpcodes.forEach(opcode => {
-            if (!GameboyJS.opcodeMap[opcode]) {
-                GameboyJS.opcodeMap[opcode] = function(p) {
-                    console.warn(`Encountered undefined opcode 0x${opcode.toString(16).toUpperCase()} at address 0x${(p.r.pc-1).toString(16)}. Treating as NOP.`);
-                    // Most undefined opcodes are 1 byte and take 4 clock cycles
-                    p.clock.c += 4;
-                };
-                console.log(`Added handler for undefined opcode: 0x${opcode.toString(16).toUpperCase()}`);
-            }
-        });
-        
-        // Patch the CPU.fetchOpcode method to be more resilient
-        const originalFetchOpcode = GameboyJS.CPU.prototype.fetchOpcode;
-        GameboyJS.CPU.prototype.fetchOpcode = function() {
-            const opcode = this.memory.rb(this.r.pc++);
+        try {
+            // Create NOP implementations for missing opcodes
+            const missingOpcodes = [0xD3, 0xDB, 0xDD, 0xE3, 0xE4, 0xEB, 0xEC, 0xED, 0xF4, 0xFC, 0xFD];
             
-            if (opcode === undefined) {
-                console.error(`Invalid memory read at ${(this.r.pc-1).toString(16)}`);
-                return 0x00; // Return NOP as fallback
+            // Create an implementation that works like NOP but logs the event
+            const nopWithLog = function(p) {
+                console.log(`Executed undocumented opcode 0x${p.r.pc.toString(16)} at address 0x${(p.r.pc-1).toString(16)}`);
+                p.clock.c += 4; // Standard NOP timing
+            };
+            
+            // Add missing opcodes to the opcode map
+            for (const opcode of missingOpcodes) {
+                if (!GameboyJS.opcodeMap[opcode]) {
+                    console.log(`Adding missing opcode implementation for 0x${opcode.toString(16).padStart(2, '0')}`);
+                    GameboyJS.opcodeMap[opcode] = nopWithLog;
+                }
             }
             
-            if (!GameboyJS.opcodeMap[opcode]) {
-                console.error(`Unknown opcode ${opcode.toString(16)} at address ${(this.r.pc-1).toString(16)}`);
-                return 0x00; // Return NOP as fallback
-            }
+            // Fix the fetchOpcode function to handle invalid opcodes more gracefully
+            const originalFetchOpcode = GameboyJS.CPU.prototype.fetchOpcode;
+            GameboyJS.CPU.prototype.fetchOpcode = function() {
+                const opcode = this.memory.rb(this.r.pc++);
+                
+                if (opcode === undefined) {
+                    console.error(`Undefined opcode at address 0x${(this.r.pc-1).toString(16)}`);
+                    return 0x00; // Return NOP as fallback
+                }
+                
+                if (!GameboyJS.opcodeMap[opcode]) {
+                    console.warn(`Unknown opcode 0x${opcode.toString(16)} at address 0x${(this.r.pc-1).toString(16)}, using NOP instead`);
+                    return 0x00; // Return NOP as fallback
+                }
+                
+                return opcode;
+            };
             
-            return opcode;
-        };
-        
-        console.log("Undefined opcode patch applied successfully!");
+            console.log("Opcode patch successfully applied");
+        } catch (error) {
+            console.error("Error applying opcode patch:", error);
+        }
     }
 
-    // Apply the patch once the document is loaded
+    // Start the patching process
     if (document.readyState === 'complete') {
         applyPatch();
     } else {
