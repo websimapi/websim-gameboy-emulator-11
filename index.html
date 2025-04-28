@@ -265,6 +265,97 @@
             font-size: 12px;
             color: #888;
         }
+        
+        /* Advanced AI Settings Styles */
+        .ai-advanced-settings {
+            background-color: #2a2a2a;
+            padding: 15px;
+            border-radius: 4px;
+            margin: 15px 0;
+        }
+        .ai-advanced-settings h4 {
+            margin-top: 0;
+            margin-bottom: 10px;
+            color: #4285f4;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .ai-advanced-settings h4 button {
+            background: none;
+            border: none;
+            color: #999;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .settings-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+        .settings-section {
+            margin-bottom: 10px;
+        }
+        .settings-control {
+            margin-bottom: 15px;
+        }
+        .settings-control label {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 14px;
+            color: #ddd;
+        }
+        .settings-slider {
+            width: 100%;
+            height: 8px;
+            -webkit-appearance: none;
+            appearance: none;
+            background: #555;
+            outline: none;
+            border-radius: 4px;
+        }
+        .settings-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #4285f4;
+            cursor: pointer;
+        }
+        .settings-slider::-moz-range-thumb {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #4285f4;
+            cursor: pointer;
+            border: none;
+        }
+        .settings-value {
+            font-size: 12px;
+            color: #999;
+            text-align: right;
+            margin-top: 3px;
+        }
+        .settings-checkbox {
+            margin-right: 10px;
+        }
+        .settings-button {
+            background-color: #4285f4;
+            border: none;
+            color: white;
+            padding: 8px 12px;
+            text-align: center;
+            text-decoration: none;
+            display: inline-block;
+            font-size: 14px;
+            margin: 10px 5px 0 0;
+            cursor: pointer;
+            border-radius: 4px;
+        }
+        .reset-button {
+            background-color: #ff6b6b;
+        }
     </style>
 </head>
 <body>
@@ -324,6 +415,69 @@
         <div class="slider-labels">
             <span>0.3s</span>
             <span>15s</span>
+        </div>
+    </div>
+    
+    <div class="ai-advanced-settings">
+        <h4>
+            Advanced AI Settings
+            <button id="toggle-advanced-settings">Show/Hide</button>
+        </h4>
+        <div id="advanced-settings-content" class="hide">
+            <div class="settings-grid">
+                <div class="settings-section">
+                    <div class="settings-control">
+                        <label for="ai-responsiveness">AI Responsiveness (Speed Multiplier)</label>
+                        <input type="range" id="ai-responsiveness" class="settings-slider" min="0.1" max="3" value="1.0" step="0.1">
+                        <div class="settings-value">1.0x</div>
+                    </div>
+                    
+                    <div class="settings-control">
+                        <label for="ai-analysis-depth">Analysis Depth</label>
+                        <input type="range" id="ai-analysis-depth" class="settings-slider" min="0.1" max="1.0" value="0.7" step="0.1">
+                        <div class="settings-value">70%</div>
+                    </div>
+                    
+                    <div class="settings-control">
+                        <label for="ai-memory">Memory Utilization</label>
+                        <input type="range" id="ai-memory" class="settings-slider" min="0.1" max="1.0" value="0.8" step="0.1">
+                        <div class="settings-value">80%</div>
+                    </div>
+                </div>
+                
+                <div class="settings-section">
+                    <div class="settings-control">
+                        <label for="ai-exploration-rate">Exploration Rate</label>
+                        <input type="range" id="ai-exploration-rate" class="settings-slider" min="0.1" max="0.9" value="0.3" step="0.1">
+                        <div class="settings-value">30%</div>
+                    </div>
+                    
+                    <div class="settings-control">
+                        <label for="ai-batch-size">Action Batch Size</label>
+                        <input type="range" id="ai-batch-size" class="settings-slider" min="1" max="5" value="3" step="1">
+                        <div class="settings-value">3 actions</div>
+                    </div>
+                    
+                    <div class="settings-control">
+                        <label>
+                            <input type="checkbox" id="ai-batch-actions" class="settings-checkbox" checked>
+                            Enable Action Batching
+                        </label>
+                    </div>
+                    
+                    <div class="settings-control">
+                        <label>
+                            <input type="checkbox" id="ai-debug-mode" class="settings-checkbox">
+                            Debug Mode
+                        </label>
+                    </div>
+                </div>
+            </div>
+            
+            <div>
+                <button id="ai-apply-settings" class="settings-button">Apply Settings</button>
+                <button id="ai-reset-settings" class="settings-button reset-button">Reset to Defaults</button>
+            </div>
         </div>
     </div>
     
@@ -516,7 +670,7 @@ function setupAIPlayer() {
         const value = parseInt(this.value);
         speedValue.textContent = formatSpeed(value);
         
-        // Only update the AI player's interval if it exists and is active
+        // Only update the AI player's interval if it exists
         if (aiPlayer) {
             aiPlayer.captureInterval = value;
             // If the AI is currently active, restart capturing with the new interval
@@ -546,6 +700,7 @@ function setupAIPlayer() {
             const instructions = aiPlayer.instructions;
             const isActive = aiPlayer.isActive;
             const captureInterval = aiPlayer.captureInterval;
+            const config = aiPlayer.getConfig();
             
             // Create a new instance with fresh memory
             aiPlayer = new AIPlayer(g, {
@@ -556,7 +711,12 @@ function setupAIPlayer() {
             // Restore active state if needed
             if (isActive) {
                 aiPlayer.toggle(true);
+                document.getElementById('ai-toggle').textContent = 'Disable AI Player';
+                document.getElementById('ai-status').textContent = 'Active';
             }
+            
+            // Restore configuration
+            aiPlayer.updateConfig(config);
             
             aiPlayer.logAction("Memory and cognitive model reset", "info");
             aiPlayer.updateLogDisplay();
@@ -566,8 +726,18 @@ function setupAIPlayer() {
     document.getElementById('ai-set-exploration').addEventListener('click', function() {
         if (aiPlayer) {
             // Increase exploration rate to try new approaches
-            aiPlayer.config.explorationRate = Math.min(0.9, aiPlayer.config.explorationRate + 0.2);
-            aiPlayer.logAction(`Increased exploration rate to ${aiPlayer.config.explorationRate.toFixed(2)}`, "info");
+            const config = aiPlayer.getConfig();
+            config.explorationRate = Math.min(0.9, config.explorationRate + 0.2);
+            aiPlayer.updateConfig(config);
+            
+            // Update the exploration slider if visible
+            const explorationSlider = document.getElementById('ai-exploration-rate');
+            if (explorationSlider) {
+                explorationSlider.value = config.explorationRate;
+                explorationSlider.nextElementSibling.textContent = Math.round(config.explorationRate * 100) + '%';
+            }
+            
+            aiPlayer.logAction(`Increased exploration rate to ${config.explorationRate.toFixed(2)}`, "info");
             aiPlayer.updateLogDisplay();
         }
     });
@@ -579,6 +749,118 @@ function setupAIPlayer() {
             aiPlayer.logAction("Executing manual unstuck strategy", "info");
             aiPlayer.processActions(unstuckActions);
             aiPlayer.updateLogDisplay();
+        }
+    });
+    
+    // Advanced settings toggle
+    document.getElementById('toggle-advanced-settings').addEventListener('click', function() {
+        const content = document.getElementById('advanced-settings-content');
+        if (content.classList.contains('hide')) {
+            content.classList.remove('hide');
+            this.textContent = 'Hide';
+        } else {
+            content.classList.add('hide');
+            this.textContent = 'Show';
+        }
+    });
+    
+    // Setup advanced settings controls
+    setupAdvancedSettings();
+}
+
+function setupAdvancedSettings() {
+    // Responsiveness slider
+    const responsivenessSlider = document.getElementById('ai-responsiveness');
+    responsivenessSlider.addEventListener('input', function() {
+        const value = parseFloat(this.value);
+        this.nextElementSibling.textContent = value.toFixed(1) + 'x';
+    });
+    
+    // Analysis depth slider
+    const analysisDepthSlider = document.getElementById('ai-analysis-depth');
+    analysisDepthSlider.addEventListener('input', function() {
+        const value = parseFloat(this.value);
+        this.nextElementSibling.textContent = Math.round(value * 100) + '%';
+    });
+    
+    // Memory utilization slider
+    const memorySlider = document.getElementById('ai-memory');
+    memorySlider.addEventListener('input', function() {
+        const value = parseFloat(this.value);
+        this.nextElementSibling.textContent = Math.round(value * 100) + '%';
+    });
+    
+    // Exploration rate slider
+    const explorationRateSlider = document.getElementById('ai-exploration-rate');
+    explorationRateSlider.addEventListener('input', function() {
+        const value = parseFloat(this.value);
+        this.nextElementSibling.textContent = Math.round(value * 100) + '%';
+    });
+    
+    // Batch size slider
+    const batchSizeSlider = document.getElementById('ai-batch-size');
+    batchSizeSlider.addEventListener('input', function() {
+        const value = parseInt(this.value);
+        this.nextElementSibling.textContent = value + (value === 1 ? ' action' : ' actions');
+    });
+    
+    // Apply settings button
+    document.getElementById('ai-apply-settings').addEventListener('click', function() {
+        if (aiPlayer) {
+            // Gather all settings
+            const newConfig = {
+                responsiveness: parseFloat(document.getElementById('ai-responsiveness').value),
+                analysisDepth: parseFloat(document.getElementById('ai-analysis-depth').value),
+                memoryUtilization: parseFloat(document.getElementById('ai-memory').value),
+                explorationRate: parseFloat(document.getElementById('ai-exploration-rate').value),
+                batchSize: parseInt(document.getElementById('ai-batch-size').value),
+                batchActions: document.getElementById('ai-batch-actions').checked,
+                debugMode: document.getElementById('ai-debug-mode').checked
+            };
+            
+            // Update AI configuration
+            aiPlayer.updateConfig(newConfig);
+            
+            aiPlayer.logAction("Applied new AI configuration settings", "success");
+        }
+    });
+    
+    // Reset settings button
+    document.getElementById('ai-reset-settings').addEventListener('click', function() {
+        if (aiPlayer) {
+            // Reset to default values
+            document.getElementById('ai-responsiveness').value = "1.0";
+            document.getElementById('ai-responsiveness').nextElementSibling.textContent = "1.0x";
+            
+            document.getElementById('ai-analysis-depth').value = "0.7";
+            document.getElementById('ai-analysis-depth').nextElementSibling.textContent = "70%";
+            
+            document.getElementById('ai-memory').value = "0.8";
+            document.getElementById('ai-memory').nextElementSibling.textContent = "80%";
+            
+            document.getElementById('ai-exploration-rate').value = "0.3";
+            document.getElementById('ai-exploration-rate').nextElementSibling.textContent = "30%";
+            
+            document.getElementById('ai-batch-size').value = "3";
+            document.getElementById('ai-batch-size').nextElementSibling.textContent = "3 actions";
+            
+            document.getElementById('ai-batch-actions').checked = true;
+            document.getElementById('ai-debug-mode').checked = false;
+            
+            // Apply default settings
+            const defaultConfig = {
+                responsiveness: 1.0,
+                analysisDepth: 0.7,
+                memoryUtilization: 0.8,
+                explorationRate: 0.3,
+                batchSize: 3,
+                batchActions: true,
+                debugMode: false
+            };
+            
+            aiPlayer.updateConfig(defaultConfig);
+            
+            aiPlayer.logAction("Reset AI configuration to defaults", "info");
         }
     });
 }

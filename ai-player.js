@@ -63,7 +63,9 @@ class AIPlayer {
         stuckCount: 0,           // Number of times gotten stuck
         recoveryRate: 0,         // How often successfully recovered from stuck states
         lastProgressTime: Date.now(),
-        actionSuccessRate: {}    // Success rate of different action types
+        actionSuccessRate: {},   // Success rate of different action types
+        thinkingTime: 0,         // Time spent thinking/analyzing
+        executionTime: 0         // Time spent executing actions
       }
     };
     
@@ -79,7 +81,15 @@ class AIPlayer {
       patternLength: 5,          // Length of action sequences to consider patterns
       learningRate: 0.1,         // How quickly to adapt to new information
       maxLogEntries: 10,         // UI log display limit
-      featureExtraction: true    // Extract features from screenshots for better comparison
+      featureExtraction: true,   // Extract features from screenshots for better comparison
+      responsiveness: 1.0,       // Multiplier for AI response speed (1.0 = normal)
+      analysisDepth: 0.7,        // How deep the AI analyzes (0.0-1.0)
+      memoryUtilization: 0.8,    // How much past memory to consider (0.0-1.0)
+      debugMode: false,          // Enable detailed debugging information
+      batchActions: true,        // Process multiple actions at once
+      batchSize: 3,              // Number of actions to batch together
+      prioritizeExploration: false, // Prioritize exploration over exploitation
+      randomSeed: Date.now()     // Seed for random decisions to allow reproducibility
     };
     
     // UI tracking
@@ -88,7 +98,14 @@ class AIPlayer {
       thoughtLog: [],
       currentAnalysis: "",
       lastScreenshot: null,
-      statusMessages: []
+      statusMessages: [],
+      performanceStats: {
+        avgResponseTime: 0,
+        responseSamples: 0,
+        lastCaptureTime: 0,
+        thinkingTimeHistory: [],
+        executionTimeHistory: []
+      }
     };
     
     // Initialize the planning system
@@ -122,8 +139,14 @@ class AIPlayer {
   }
   
   startCapturing() {
-    this.interval = setTimeout(this.capture.bind(this), this.captureInterval);
-    console.log("AI Player activated");
+    // Apply the responsiveness multiplier to the captureInterval
+    const adjustedInterval = Math.max(300, Math.floor(this.captureInterval * (1 / this.config.responsiveness)));
+    
+    this.logAction(`Starting AI with ${adjustedInterval}ms capture interval (responsiveness: ${this.config.responsiveness.toFixed(1)})`);
+    this.interval = setTimeout(() => this.capture(), adjustedInterval);
+    this.uiState.performanceStats.lastCaptureTime = Date.now();
+    
+    console.log(`AI Player activated (interval: ${adjustedInterval}ms)`);
   }
   
   stopCapturing() {
@@ -139,8 +162,12 @@ class AIPlayer {
       return;
     }
     
+    const startTimestamp = Date.now();
+    const captureElapsed = startTimestamp - this.uiState.performanceStats.lastCaptureTime;
+    this.uiState.performanceStats.lastCaptureTime = startTimestamp;
+    
     try {
-      this.logAction("Capturing game screen for analysis...");
+      this.logAction(`Capturing game screen (${captureElapsed}ms since last capture)`);
       
       // Get the canvas and convert it to data URL
       const canvas = document.getElementById('canvas');
@@ -150,15 +177,39 @@ class AIPlayer {
       // Save the current state with enhanced metadata
       this.saveGameState(imageDataUrl);
       
+      // Track thinking time
+      const thinkingStartTime = Date.now();
+      
       // Analyze the game state and make decisions
       await this.analyzeAndAct(imageDataUrl);
+      
+      // Record thinking/analysis time
+      const thinkingTime = Date.now() - thinkingStartTime;
+      this.gameMemory.metrics.thinkingTime += thinkingTime;
+      this.uiState.performanceStats.thinkingTimeHistory.push(thinkingTime);
+      
+      // Keep only the last 10 thinking time samples
+      if (this.uiState.performanceStats.thinkingTimeHistory.length > 10) {
+        this.uiState.performanceStats.thinkingTimeHistory.shift();
+      }
+      
+      // Calculate and log average thinking time
+      const avgThinkingTime = this.uiState.performanceStats.thinkingTimeHistory.reduce((a, b) => a + b, 0) / 
+                             this.uiState.performanceStats.thinkingTimeHistory.length;
+      
+      if (this.config.debugMode) {
+        this.logAction(`Thinking time: ${thinkingTime}ms (avg: ${avgThinkingTime.toFixed(0)}ms)`, "info");
+      }
+      
     } catch (error) {
       this.logAction("Error in AI capture process: " + error.message, "error");
       console.error("Error in AI capture process:", error);
     } finally {
       // Schedule the next capture if still active
       if (this.isActive) {
-        this.interval = setTimeout(this.capture.bind(this), this.captureInterval);
+        // Apply the responsiveness multiplier to the captureInterval
+        const adjustedInterval = Math.max(300, Math.floor(this.captureInterval * (1 / this.config.responsiveness)));
+        this.interval = setTimeout(() => this.capture(), adjustedInterval);
       }
       this.updateLogDisplay();
     }
@@ -650,6 +701,17 @@ class AIPlayer {
       // Prepare context with enhanced game history and cognitive model
       const historyContext = this.prepareHistoryContext();
       
+      // Record analysis start time
+      const analysisStartTime = Date.now();
+      
+      // Apply analysis depth to control how detailed AI's thinking is
+      const analysisPrompt = this.config.analysisDepth < 0.5 ?
+        "Provide a brief analysis focusing on the most important elements and immediate actions to take." :
+        "Perform a comprehensive analysis of the game state, including detailed reasoning about game mechanics and planning multiple steps ahead.";
+      
+      // Configure how much memory to use based on memoryUtilization
+      const memoryContext = this.prepareMemoryContext();
+      
       // Use the LLM to analyze the current state
       const completion = await websim.chat.completions.create({
         messages: [
@@ -660,6 +722,9 @@ class AIPlayer {
 Your task is to play the game based on the following instructions: ${this.instructions}
 
 ${historyContext}
+${memoryContext}
+
+${analysisPrompt}
 
 First, analyze the screenshot and describe what you see in the game.
 Then use your cognitive architecture to make decisions:
@@ -680,7 +745,7 @@ Each action should include:
 - duration: How long to hold it in milliseconds
 - delay: How long to wait before this action in milliseconds`,
           },
-          ...this.conversationHistory,
+          ...this.conversationHistory.slice(-Math.floor(this.config.maxConversationHistory * this.config.memoryUtilization)),
           {
             role: "user",
             content: [
@@ -697,6 +762,10 @@ Each action should include:
         ],
         json: true
       });
+      
+      // Record analysis completion time
+      const analysisTime = Date.now() - analysisStartTime;
+      this.logAction(`Analysis completed in ${analysisTime}ms`, "info");
       
       // Process the AI's response
       try {
@@ -720,7 +789,9 @@ Each action should include:
         
         // Update mental model with AI insights
         if (response.modelUpdates) {
-          this.logAction("Updating world model: " + response.modelUpdates.substring(0, 100) + "...");
+          this.logAction("Updating world model: " + (typeof response.modelUpdates === 'string' ? 
+                        response.modelUpdates.substring(0, 100) + "..." : 
+                        JSON.stringify(response.modelUpdates).substring(0, 100) + "..."));
           
           // Parse and store any structured knowledge about the game
           if (typeof response.modelUpdates === 'object') {
@@ -778,8 +849,21 @@ Each action should include:
             timestamp: Date.now()
           }));
           
+          // Execution start time
+          const executionStartTime = Date.now();
+          
           // Execute the actions
           await this.processActions(enhancedActions);
+          
+          // Record execution time
+          const executionTime = Date.now() - executionStartTime;
+          this.gameMemory.metrics.executionTime += executionTime;
+          this.uiState.performanceStats.executionTimeHistory.push(executionTime);
+          
+          // Keep only the last 10 execution time samples
+          if (this.uiState.performanceStats.executionTimeHistory.length > 10) {
+            this.uiState.performanceStats.executionTimeHistory.shift();
+          }
           
           // Record a summary in our metrics
           this.gameMemory.metrics.actionCount = 
@@ -880,6 +964,34 @@ Each action should include:
     return context;
   }
   
+  prepareMemoryContext() {
+    // Prepare a context based on the memory utilization setting
+    const memoryDepth = Math.max(3, Math.floor(this.gameMemory.goals.completed.length * this.config.memoryUtilization));
+    
+    let context = `## Memory Utilization (${(this.config.memoryUtilization * 100).toFixed(0)}%)\n`;
+    
+    // Include completed goals based on memory utilization
+    if (this.gameMemory.goals.completed.length > 0) {
+      context += `\n### Completed Goals (${Math.min(memoryDepth, this.gameMemory.goals.completed.length)} of ${this.gameMemory.goals.completed.length}):\n`;
+      this.gameMemory.goals.completed.slice(0, memoryDepth).forEach(goal => {
+        context += `- ${goal.description || goal.type}\n`;
+      });
+    }
+    
+    // Include game knowledge based on memory utilization
+    const knowledgeEntries = Object.entries(this.gameMemory.gameKnowledge);
+    if (knowledgeEntries.length > 0) {
+      context += `\n### Game Knowledge (key insights):\n`;
+      // Show only a subset based on memory utilization
+      const knowledgeToShow = Math.max(3, Math.floor(knowledgeEntries.length * this.config.memoryUtilization));
+      knowledgeEntries.slice(0, knowledgeToShow).forEach(([key, value]) => {
+        context += `- ${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}\n`;
+      });
+    }
+    
+    return context;
+  }
+  
   async processActions(actions) {
     if (!actions || !actions.length) {
       console.log("No actions to process");
@@ -888,60 +1000,84 @@ Each action should include:
     
     console.log("Processing strategic actions:", actions);
     
-    for (const action of actions) {
-      // Add to game memory with enhanced metadata
-      const actionWithMeta = {
-        ...action,
-        timestamp: Date.now(),
-        stateBeforeHash: this.gameMemory.states[0]?.featureHash,
-        goalContext: this.gameMemory.goals.current?.type
-      };
+    // Determine how many actions to process at once based on batch settings
+    const batchSize = this.config.batchActions ? this.config.batchSize : 1;
+    const actionBatches = [];
+    
+    // Group actions into batches
+    for (let i = 0; i < actions.length; i += batchSize) {
+      actionBatches.push(actions.slice(i, i + batchSize));
+    }
+    
+    // Process each batch
+    for (const batch of actionBatches) {
+      this.logAction(`Processing batch of ${batch.length} actions`);
       
-      this.gameMemory.actions.history.unshift(actionWithMeta);
-      if (this.gameMemory.actions.history.length > this.config.maxActions) {
-        this.gameMemory.actions.history = this.gameMemory.actions.history.slice(0, this.config.maxActions);
+      // For each action in the batch
+      for (const action of batch) {
+        // Add to game memory with enhanced metadata
+        const actionWithMeta = {
+          ...action,
+          timestamp: Date.now(),
+          stateBeforeHash: this.gameMemory.states[0]?.featureHash,
+          goalContext: this.gameMemory.goals.current?.type
+        };
+        
+        this.gameMemory.actions.history.unshift(actionWithMeta);
+        if (this.gameMemory.actions.history.length > this.config.maxActions) {
+          this.gameMemory.actions.history = this.gameMemory.actions.history.slice(0, this.config.maxActions);
+        }
+        
+        // Log the action with context
+        this.logAction(`Executing: ${action.button} (duration: ${action.duration || 100}ms, delay: ${action.delay || 0}ms, reason: ${action.reason || 'planning'})`);
+        this.updateLogDisplay();
+        
+        // Apply the responsiveness multiplier to action timings
+        const adjustedDelay = action.delay ? Math.floor(action.delay / this.config.responsiveness) : 0;
+        
+        // Wait for any delay
+        if (adjustedDelay > 0) {
+          await new Promise(resolve => setTimeout(resolve, adjustedDelay));
+        }
+        
+        // Press the button
+        this.pressButton(action.button, true);
+        
+        // Add to UI action history
+        this.uiState.actionHistory.unshift({
+          timestamp: new Date().toISOString(),
+          button: action.button,
+          duration: action.duration || 100,
+          delay: adjustedDelay,
+          reason: action.reason || 'execute'
+        });
+        
+        // Trim action history if too long
+        if (this.uiState.actionHistory.length > this.config.maxLogEntries * 3) {
+          this.uiState.actionHistory = this.uiState.actionHistory.slice(0, this.config.maxLogEntries * 3);
+        }
+        
+        // Apply the responsiveness multiplier to duration
+        const adjustedDuration = action.duration ? Math.floor(action.duration / this.config.responsiveness) : 100;
+        
+        // Hold for duration
+        if (adjustedDuration > 0) {
+          await new Promise(resolve => setTimeout(resolve, adjustedDuration));
+        }
+        
+        // Release the button
+        this.pressButton(action.button, false);
+        
+        // For longer button sequences, add a small pause between actions
+        // This pause is also affected by responsiveness
+        if (batch.length > 1) {
+          await new Promise(resolve => setTimeout(resolve, Math.floor(50 / this.config.responsiveness)));
+        }
       }
       
-      // Log the action with context
-      this.logAction(`Executing: ${action.button} (duration: ${action.duration || 100}ms, delay: ${action.delay || 0}ms, reason: ${action.reason || 'planning'})`);
-      this.updateLogDisplay();
-      
-      // Wait for any delay
-      if (action.delay && action.delay > 0) {
-        await new Promise(resolve => setTimeout(resolve, action.delay));
-      }
-      
-      // Press the button
-      this.pressButton(action.button, true);
-      
-      // Add to UI action history
-      this.uiState.actionHistory.unshift({
-        timestamp: new Date().toISOString(),
-        button: action.button,
-        duration: action.duration || 100,
-        delay: action.delay || 0,
-        reason: action.reason || 'execute'
-      });
-      
-      // Trim action history if too long
-      if (this.uiState.actionHistory.length > this.config.maxLogEntries * 3) {
-        this.uiState.actionHistory = this.uiState.actionHistory.slice(0, this.config.maxLogEntries * 3);
-      }
-      
-      // Hold for duration
-      if (action.duration && action.duration > 0) {
-        await new Promise(resolve => setTimeout(resolve, action.duration));
-      } else {
-        // Default press duration
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      
-      // Release the button
-      this.pressButton(action.button, false);
-      
-      // For longer button sequences, add a small pause between actions
-      if (actions.length > 1) {
-        await new Promise(resolve => setTimeout(resolve, 50));
+      // Add a slightly longer pause between batches if there are multiple batches
+      if (actionBatches.length > 1) {
+        await new Promise(resolve => setTimeout(resolve, Math.floor(200 / this.config.responsiveness)));
       }
     }
     
@@ -979,7 +1115,9 @@ Each action should include:
       this.gameboy.input.releaseKey(button);
     }
     
-    console.log(`Button ${button} ${isPressed ? 'pressed' : 'released'}`);
+    if (this.config.debugMode) {
+      console.log(`Button ${button} ${isPressed ? 'pressed' : 'released'}`);
+    }
   }
   
   setInstructions(instructions) {
@@ -989,6 +1127,31 @@ Each action should include:
     this.logAction("AI instructions updated: " + instructions);
     this.updateLogDisplay();
     console.log("AI instructions updated:", instructions);
+  }
+  
+  // Method to update AI configuration settings
+  updateConfig(newConfig) {
+    // Store old responsiveness value to check if it changed
+    const oldResponsiveness = this.config.responsiveness;
+    
+    // Update the config with new values
+    Object.assign(this.config, newConfig);
+    
+    // Log the changes
+    this.logAction("AI configuration updated", "info");
+    
+    // If responsiveness changed and AI is active, restart capturing with new timing
+    if (oldResponsiveness !== this.config.responsiveness && this.isActive) {
+      this.stopCapturing();
+      this.startCapturing();
+    }
+    
+    this.updateLogDisplay();
+  }
+  
+  // Method to get current configuration
+  getConfig() {
+    return {...this.config};
   }
   
   logAction(message, type = "info") {
@@ -1058,7 +1221,7 @@ Each action should include:
       </div>`;
     }
     
-    // Add metrics section
+    // Add metrics section with enhanced statistics
     logHTML += `<div class="ai-metrics">
       <h4>Performance:</h4>
       <ul>
@@ -1066,6 +1229,9 @@ Each action should include:
         <li>Stuck count: ${this.gameMemory.metrics.stuckCount || 0}</li>
         <li>Exploration: ${this.gameMemory.metrics.exploration || 0}%</li>
         <li>Time since progress: ${Math.floor((Date.now() - this.gameMemory.metrics.lastProgressTime) / 1000)}s</li>
+        <li>Response speed: ${this.config.responsiveness.toFixed(1)}x</li>
+        <li>Analysis depth: ${Math.floor(this.config.analysisDepth * 100)}%</li>
+        <li>Memory utilization: ${Math.floor(this.config.memoryUtilization * 100)}%</li>
       </ul>
     </div>`;
     
