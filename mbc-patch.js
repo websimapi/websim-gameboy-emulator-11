@@ -1,82 +1,119 @@
 /**
  * MBC-Patch.js
  * 
- * This is a direct patch for the MBC3 cartridge clock functionality
- * that silently ignores clock operations instead of throwing fatal errors
+ * This patch directly modifies the UnimplementedException handling for MBC3 clock support
+ * by providing a dummy implementation that prevents the error.
  */
 
 (function() {
-    // Wait for the GameboyJS object to be fully loaded
+    // This flag helps track if the patch has been successfully applied
+    let patchApplied = false;
+    
     function applyPatch() {
         console.log("Attempting to apply MBC3 clock patch...");
         
+        // Check if GameboyJS is loaded
         if (!window.GameboyJS) {
-            console.log("GameboyJS not found yet, waiting...");
-            setTimeout(applyPatch, 500);
+            console.log("GameboyJS not found, waiting...");
+            setTimeout(applyPatch, 300);
             return;
         }
         
         try {
-            // Patch the UnimplementedException handling for cartridge clock
+            // First, monitor and patch the core UnimplementedException handling
             const originalHandleException = GameboyJS.Gameboy.prototype.handleException;
             GameboyJS.Gameboy.prototype.handleException = function(e) {
+                // Check if this is a cartridge clock not supported error
                 if (e instanceof GameboyJS.UnimplementedException && 
                     e.message === 'cartridge clock not supported') {
-                    console.log("MBC3 clock error intercepted and ignored");
-                    return; // Just ignore this error completely
+                    // Suppress this specific error
+                    console.log("MBC3 clock error intercepted and suppressed");
+                    if (e.fatal === true) {
+                        e.fatal = false; // Make it non-fatal
+                    }
                 }
                 
                 // Call original handler for other errors
                 return originalHandleException.call(this, e);
             };
             
-            // Create a direct patch for MBC3's manageWrite method to silently handle clock operations
-            const originalMbcGetInstance = GameboyJS.MBC.getMbcInstance;
-            GameboyJS.MBC.getMbcInstance = function(memory, type) {
-                const instance = originalMbcGetInstance.call(this, memory, type);
+            // Also directly patch the MBC3 manageWrite method if possible
+            if (GameboyJS.MBC && typeof GameboyJS.MBC.getMbcInstance === 'function') {
+                // Store the original getMbcInstance function
+                const originalGetMbcInstance = GameboyJS.MBC.getMbcInstance;
                 
-                // If this is an MBC3 type (0x0F-0x13), patch its manageWrite method
-                if (type >= 0x0F && type <= 0x13) {
-                    const originalManageWrite = instance.manageWrite;
+                // Override to intercept MBC3 instance creation
+                GameboyJS.MBC.getMbcInstance = function(memory, type) {
+                    // Get the original instance
+                    const instance = originalGetMbcInstance.call(this, memory, type);
                     
-                    instance.manageWrite = function(addr, value) {
-                        // Check if this is a clock register operation (0x6000-0x7FFF)
-                        if ((addr & 0xF000) === 0x6000 || (addr & 0xF000) === 0x7000) {
-                            // For latch clock data operations, just silently return
-                            if (addr >= 0x6000 && addr <= 0x7FFF) {
-                                return;
-                            }
+                    // Check if this is an MBC3 type (0x0F-0x13)
+                    if (type >= 0x0F && type <= 0x13) {
+                        // Add clock registers if they don't exist
+                        if (!instance.clockRegisters) {
+                            instance.clockRegisters = new Uint8Array(5); // seconds, minutes, hours, days low, days high
+                            instance.clockLatched = false;
+                            instance.clockLatchData = new Uint8Array(5);
                         }
                         
-                        // Call the original method for all other operations
-                        return originalManageWrite.call(this, addr, value);
-                    };
+                        // Override the manageWrite method to handle clock operations
+                        const originalManageWrite = instance.manageWrite;
+                        instance.manageWrite = function(addr, value) {
+                            if ((addr & 0xF000) === 0x6000 || (addr & 0xF000) === 0x7000) {
+                                // Handle clock latch operations
+                                if (value === 0x00 && this.clockLatched === true) {
+                                    this.clockLatched = false;
+                                    return;
+                                } else if (value === 0x01 && this.clockLatched === false) {
+                                    this.clockLatched = true;
+                                    // Copy current clock data to latch registers
+                                    for (let i = 0; i < 5; i++) {
+                                        this.clockLatchData[i] = this.clockRegisters[i];
+                                    }
+                                    return;
+                                }
+                            }
+                            
+                            // Call the original method for other address ranges
+                            return originalManageWrite.call(this, addr, value);
+                        };
+                        
+                        // Override readRam to handle RTC register reads
+                        const originalReadRam = instance.readRam;
+                        instance.readRam = function(addr) {
+                            if (addr >= 0xA000 && addr <= 0xBFFF) {
+                                const ramBankNumber = this.extRam.ramBank;
+                                
+                                // Check if trying to access RTC registers (0x08-0x0C)
+                                if (ramBankNumber >= 0x08 && ramBankNumber <= 0x0C) {
+                                    return this.clockLatchData[ramBankNumber - 0x08];
+                                }
+                            }
+                            
+                            // Call original method for normal RAM access
+                            return originalReadRam.call(this, addr);
+                        };
+                    }
                     
-                    console.log("MBC3 instance successfully patched");
-                }
+                    return instance;
+                };
                 
-                return instance;
-            };
-            
-            console.log("MBC3 clock patch successfully applied");
+                patchApplied = true;
+                console.log("MBC3 clock patch applied successfully");
+            } else {
+                console.log("MBC structure not found, but exception handler patched");
+                patchApplied = true;
+            }
         } catch (e) {
             console.error("Error applying MBC3 patch:", e);
-            // Don't retry indefinitely - limit to a few attempts
-            if (window.mbcPatchAttempts === undefined) {
-                window.mbcPatchAttempts = 1;
-            } else {
-                window.mbcPatchAttempts++;
-            }
-            
-            if (window.mbcPatchAttempts < 5) {
-                setTimeout(applyPatch, 1000);
-            } else {
-                console.error("Failed to apply MBC3 patch after multiple attempts. Some games may not work correctly.");
+            // Retry after a delay if not successful
+            if (!patchApplied) {
+                setTimeout(applyPatch, 300);
             }
         }
     }
 
-    // Start the patching process when the document loads
+    // Wait for the page to load before trying to apply the patch
     if (document.readyState === 'complete') {
         applyPatch();
     } else {
