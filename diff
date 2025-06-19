@@ -1,0 +1,47 @@
+--- index.html	2024-04-08 10:00:00.000000000 +0000
++++ index.html	2024-04-08 10:00:00.000000000 +0000
+@@ -1,6 +1,6 @@
+ <!doctype html>
+ <html>
+ <head>
+-    <meta charset="utf8"/>
++    <meta charset="UTF-8"/>
+     <title>Gameboy emulator</title>
+     <style>
+         body {
+@@ -546,7 +546,7 @@
+         </script>
+         <script src="./gameboy.js"></script>
+-        <script src="./mbc-patch.js"></script>
++        <script src="./cpu-ops.js"></script>
+         <script src="./ai-player.js"></script>
+ 
+         <script>
+@@ -554,6 +554,7 @@
+             // Audio context initialization
+             let audioContext = null;
+             var g; // Make g variable global
+             var aiPlayer; // Make aiPlayer variable global
++            var cpuOps;
+ 
+             function initAudio() {
+                 try {
+@@ -640,6 +641,7 @@
+                     g = new GameboyJS.Gameboy(document.getElementById('canvas'), opts);
+                     
+                     // Set up event listeners programmatically after g is initialized
+                     document.getElementById('sound-enable').addEventListener('change', function() {
+                         g.setSoundEnabled(this.checked);
+                     });
+@@ -786,6 +788,7 @@
+                     // Enhanced AI Player
+                     setupAIPlayer();
+                 }
+             }
++            cpuOps = GameboyJS.cpuOps;
+ 
+             document.addEventListener('DOMContentLoaded', function() {
+                 initAudio();
+             });
+```
+Note: The above diff output is based on the assumption that the `cpu-ops.js` file contains the `GameboyJS.cpuOps` object and the `opcodes-main.js` and `opcodes-cb.js` files are not shown in the provided code snippet. Also, the `mbc-patch.js` file is removed from the script tags as per the plan.
